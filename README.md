@@ -1,0 +1,61 @@
+# Atlas Office
+
+Explore a miniature 3D office for AI work. Follow a character to a shared desk, trace a research request, compare a design checkpoint, or see who is waiting. The fictional tour works offline after installation. No model calls, accounts or personal notes are needed to play it.
+
+## Start the demo
+
+Use Node.js 24.2 or newer, npm, Git and a browser with WebGL 2. Tested on Windows with Node 24.18.1. From a terminal:
+
+```sh
+git clone https://github.com/Joel-py123/atlas-office.git
+cd atlas-office
+npm ci
+npm run build
+npm start
+```
+
+Open [Atlas Office](http://127.0.0.1:4317/) in your browser or paste that address into [T3 Code’s Browser pane](https://t3.codes/docs/browser). Select **Take tour** and **Next stop**. The first handoff follows a retrieval worker, the last stop includes two real screenshots of a fictional date picker. The tour does not send messages or edit files. Use Home to return to the whole office.
+
+- Drag to rotate, right-drag to pan and scroll or pinch to zoom. Select a room or a character. Hover for a short label. Follow moves with the worker.
+- People supports keyboard navigation and filters by name, project, task or role. Escape goes back, H shows the office and + or − changes zoom. The motion control pauses the scene. The app respects the initial reduced-motion preference.
+- Shirts and initials identify projects. Select a project at the bottom to locate its team. The 32 office seats comprise two orchestrators, five supervisors and 25 workers. Two additional portfolio roles are reserved and idle. Characters are persistent display identities. They never start a model.
+- The demo uses staged events. Live shows only the chosen local source. Disconnected or unmapped seats are unconfirmed, even when parked in the lounge. A sender record is not a read receipt. A linked thread opens T3, where you decide what to send.
+
+## Choose a data source
+
+**Use one mode at a time.** Stop the previous server with Ctrl+C. This is a local single-user prototype. The loopback server has no login. Other processes on your machine can read its displayed data. Keep it off shared machines and public networks. No remote agent control, auto-approval or hosted service is included.
+
+### T3 Code
+
+Install and sign in to [T3 Code](https://t3.codes/). In a T3 terminal attached to the desired thread, run `node /absolute/path/to/atlas-office/connectors/t3.mjs --setup`. On Windows use the actual path, for example `node C:/tools/atlas-office/connectors/t3.mjs --setup`. See [manual mapping and compatibility](connectors/README.md) if the terminal does not have thread context. Review the generated private file at `~/.atlas-office/t3.json`, including the room and labels. These are your descriptions, not an inference about what the agent is doing.
+
+Run from the checkout instead of npm start:
+
+- `node live.mjs` uses T3 CLI thread metadata.
+- `npm run live` also reads an optional local projection of provider-native worker metadata. It expects the T3 environment, including T3CODE_HOME, and the schema tested with T3 Code 0.1.17. Use CLI-only mode if that schema changes.
+
+Open [Live](http://127.0.0.1:4317/#live). The local server refreshes on request, at most once in 14 seconds. Keep the T3 server running. Worker seats are assigned within the current connector process. Native workers use the parent’s configured room, and link back to the parent for messaging. Regular threads can link directly. The optional native connector can report a recent completed web search when the recorded action is attributable. It does not read chat transcripts. It cannot recognize every tool or vault lookup.
+
+To personalize the demo, create `~/.atlas-office/projects.json` with an array of up to four display names, for example `["Orchard","Workshop","Library","Studio"]`. Restart live.mjs. These aliases also set shirt colours for matching projects. They never alter the source tasks.
+
+### Other runners, Obsidian and screenshots
+
+The [bridge guide](bridge/README.md) documents the event format, an optional Atlas parallel-run importer, and isolated PNG previews. Use `npm start` with the environment variables for that mode. A manually provided preview may be old. Check its source before approving anything.
+
+To use the brain with your own notes, create or select a local [Obsidian vault](https://help.obsidian.md/). Connect a trusted retrieval worker to an allowed notes folder. A receptionist routes requests, while a worker performs the read. The [worker example](bridge/WORKERS.md) shows how to report a specific read, a sent handoff or a changed screenshot. These require explicit instrumentation. No automatic vault scan or Obsidian plugin is required. Never grant a worker access to a whole vault when a smaller collection will do.
+
+### Other devices and removal
+
+This PC must be online while it hosts a live office. For another trusted device, see [T3’s remote access guide](https://t3.codes/docs/remote-access). Verify access and the streamed Browser pane on your own devices before relying on them. No phone or laptop pairing is included. Do not expose port 4317 to the network. A separate clone starts an independent demo.
+
+Stop the server to disconnect. No startup task is installed. Back up your private mappings before removing the checkout. The private configuration, signal files, PNGs and snapshot in your home directory remain until you remove them. If a port is busy set OFFICE_PORT to a free port, and use that port in the URL. If the scene fails to load, check WebGL 2, the build and the local model file. Run npm ci and npm run build again after updating.
+
+## Develop and verify
+
+- [Sculta](https://github.com/wrong-nebula/sculta) v0.4.7 produced the architecture and reusable desk and sofa kit in [campus.sculta](models/campus.sculta). Export the complete scene as `public/campus.glb` with scene enabled. Furniture templates are authored at the origin and repositioned in the renderer. Preserve the node names. The character geometry, rig, illustrations, effects and controls run in Three.js. No Sculta installation is needed for viewing.
+- `npm test` runs offline connector and bridge tests. For browser tests run `npx playwright install chromium`, `npm run build` and `npm run check`. Run `node checks/checkpoints.mjs` to recreate fictional previews before building. Use a disposable checkout for clean-install checks.
+- Optional development workflows include [pstack](https://github.com/cursor/plugins/tree/main/harness/pstack) and [Matt Pocock’s skills](https://github.com/mattpocock/skills). Follow each project's installation instructions for your agent host. No skills are required to run the office.
+
+## Credits and license
+
+Original models, artwork and code under the [MIT license](LICENSE). Inspired by [Hermes Virtual Office](https://github.com/JuniorXcoder/hermes-virtual-office), the [GrokBot walkthrough](https://youtu.be/wzC2r426KWs) and [Bekhruz AI’s office tour](https://youtu.be/t0hGE-aaAds). No video clips or third-party office assets are distributed. Third-party dependencies retain their own licenses, including [Three.js](https://github.com/mrdoob/three.js/blob/dev/LICENSE) and [Lucide](https://lucide.dev/license).

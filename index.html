@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1222" />
+    <title>Atlas Office</title>
+  </head>
+  <body>
+    <main id="stage">
+      <canvas
+        id="canvas"
+        aria-label="Interactive office. Drag to orbit, right drag to pan, scroll to zoom. Use People to select with the keyboard."
+        tabindex="0"
+      ></canvas>
+      <div id="labels"></div>
+      <div id="loading" role="status">Opening the office…</div>
+    </main>
+    <header>
+      <div class="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+          <path fill="#8de3ff" d="M2 23 14 3h4L9 23z" />
+          <path fill="#b7adff" d="m12 23 7-13 11 18H7l3-5h11l-2-4-2 4z" /></svg
+        >Atlas Office
+      </div>
+      <nav><button id="demo">Demo</button><button id="live">Live</button></nav>
+      <button id="roster"><i data-i="Users"></i>People</button>
+    </header>
+    <div id="notice" role="status"></div>
+    <div id="dock">
+      <div id="projectbar"></div>
+      <div class="tools">
+        <button id="tour">Take tour</button>
+        <button
+          id="back"
+          title="Previous view (Esc)"
+          aria-label="Previous view"
+        >
+          <i data-i="ArrowLeft"></i>
+        </button>
+        <button id="home" title="Whole office (H)" aria-label="Whole office">
+          <i data-i="House"></i></button
+        ><button id="minus" aria-label="Zoom out"><i data-i="Minus"></i></button
+        ><button id="plus" aria-label="Zoom in"><i data-i="Plus"></i></button
+        ><button id="motion" title="Pause motion" aria-label="Pause motion">
+          <i data-i="Pause"></i></button
+        ><button id="next" title="Advance demo" aria-label="Advance demo">
+          <i data-i="StepForward"></i>
+        </button>
+      </div>
+    </div>
+    <aside id="panel" aria-label="Office details" hidden></aside>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

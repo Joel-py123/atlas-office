@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env*
+*.local*
+*.log
+private/
+*.jsonl
+coverage/
+test-results/
+.DS_Store

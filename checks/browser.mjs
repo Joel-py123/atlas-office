@@ -1,0 +1,98 @@
+import { chromium } from 'playwright'
+import { server } from '../bridge/server.mjs'
+import { once } from 'node:events'
+import assert from 'node:assert/strict'
+import { demo, roster, names, rank } from '../src/data.js'
+const app = server()
+app.listen(0, '127.0.0.1')
+await once(app, 'listening')
+const agentURL = 'http://127.0.0.1:' + app.address().port
+let b
+try {
+  assert.equal(new Set(names).size, 34)
+  for (let s = 0; s < 5; s++) {
+    const a = demo(s)
+    assert.deepEqual(
+      a.slice(32).map((r) => r.status),
+      ['idle', 'idle'],
+    )
+    assert.deepEqual(
+      ['chief', 'lead', 'worker'].map(
+        (k) => a.slice(0, 32).filter((p) => rank(p.id) === k).length,
+      ),
+      [2, 5, 25],
+    )
+  }
+  assert.equal(roster([], true)[0].status, 'unknown')
+  assert.deepEqual(
+    [3, 4, 0].map((i) => demo(i)[10].project),
+    ['Grove', 'Orbit', ''],
+  )
+  b = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+  const errors = []
+  const p = await b.newPage({
+    viewport: { width: 1180, height: 740 },
+    reducedMotion: 'reduce',
+  })
+  p.on('pageerror', (e) => errors.push(e.message))
+  p.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text())
+  })
+  await p.goto(agentURL)
+  p.setDefaultTimeout(16000)
+  await p.locator('#loading').waitFor({ state: 'hidden' })
+  const click = async (selector) => p.locator(selector).click()
+  const text = async (s) => p.locator(s).innerText()
+  await click('#tour')
+  assert.match(await text('#notice'), /rests/)
+  await click('#tour')
+  assert.match(await text('#notice'), /retrieve/)
+  await click('#home')
+  await click('#demo')
+  await click('#roster')
+  assert.equal(await p.locator('.row').count(), 34)
+  await click('[data-id="32"]')
+  assert.match(await text('#panel'), /Cross-project coordination/)
+  await click('#back')
+  await p.locator('input').fill('Date picker')
+  await click('.row:visible')
+  await p.locator('details').click()
+  await p.waitForFunction(
+    () =>
+      [...document.images].length === 2 &&
+      [...document.images].every((i) => i.naturalWidth === 720),
+  )
+  await click('#close')
+  await p.getByRole('button', { name: 'Research', exact: true }).click()
+  assert.equal(await p.locator('.row').count(), 3)
+  await click('[data-id="7"]')
+  assert.match(await text('#panel'), /Obsidian vault/)
+  await click('#follow')
+  await click('#back')
+  await click('#home')
+  await click('#next')
+  await click('#roster')
+  await click('[data-id="9"]')
+  assert.match(await text('#panel'), /Find policy/)
+  await click('#live')
+  await p.getByText(/No feed configured/).waitFor()
+  await click('#roster')
+  assert.equal(
+    await p.locator('.row').filter({ hasText: 'Unconfirmed' }).count(),
+    32,
+  )
+  await p.setViewportSize({ width: 390, height: 844 })
+  await click('#demo')
+  await click('#roster')
+  await click('[data-id="33"]')
+  assert.match(await text('h1'), /Opus/)
+  await click('#close')
+  assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth))
+  assert.deepEqual(errors, [])
+  console.log(
+    'Passed desktop, mobile, selection, comparison, role counts, transfer, unavailable feed and reduced motion.',
+  )
+} finally {
+  await b?.close()
+  app.close()
+}

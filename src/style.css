@@ -1,0 +1,415 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  --line: #c3d6ff26;
+  --panel: #111a2df2;
+  --dim: #b3c2d6;
+  color: #f5f8ff;
+  background: #0a101f;
+  font:
+    14px/1.48 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  margin: 0;
+  overflow: hidden;
+}
+#stage {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 50% 46%,
+    #243655 0%,
+    #111d34 49%,
+    #080f1d 88%
+  );
+  overflow: hidden;
+}
+#stage:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(#9fb8e724 0.85px, transparent 1px) 50% 50%/25px
+    25px;
+  pointer-events: none;
+}
+canvas {
+  position: absolute;
+  touch-action: none;
+}
+button,
+a,
+input {
+  font: inherit;
+  color: inherit;
+}
+button,
+a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  min-height: 36px;
+  padding: 0 12px;
+  transition: background 0.15s;
+  text-decoration: none;
+}
+button:hover,
+a:hover,
+button[aria-pressed='true'] {
+  background: #e2eeff1c;
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 3px solid #87dfff;
+  outline-offset: 2px;
+}
+svg {
+  flex: none;
+}
+header,
+#dock,
+#notice,
+#loading {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+header {
+  top: 18px;
+  left: 25px;
+  right: 25px;
+  pointer-events: none;
+}
+header > * {
+  pointer-events: auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+}
+nav,
+.tools,
+#roster,
+#projectbar,
+.label,
+#panel,
+#notice {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px #0003;
+  backdrop-filter: blur(16px);
+  border-radius: 16px;
+}
+nav,
+.tools,
+#projectbar {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+nav {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+nav button {
+  font-weight: 550;
+  min-width: 76px;
+  color: var(--dim);
+}
+nav button[aria-pressed='true'] {
+  background: #394861;
+  color: white;
+}
+#roster {
+  min-height: 44px;
+  padding: 0 17px;
+}
+#roster:hover,
+.label:hover {
+  background: #374862;
+}
+#dock {
+  left: 22px;
+  right: 22px;
+  bottom: 18px;
+  pointer-events: none;
+}
+#dock > * {
+  pointer-events: auto;
+}
+#projectbar button {
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 36px;
+}
+.chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: inline-block;
+  flex: none;
+}
+.tools button {
+  padding: 0 11px;
+}
+.label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font:
+    600 13px/1.15 'Segoe UI',
+    sans-serif;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 12px;
+  white-space: nowrap;
+  box-shadow: 0 4px 8px #0003;
+}
+.label svg {
+  color: var(--accent);
+}
+.name {
+  font-size: 12px;
+  min-height: 25px;
+  padding: 5px 8px;
+  border-radius: 9px;
+}
+.name span:last-child {
+  font-weight: 400;
+  color: #d0dfef;
+}
+#panel {
+  position: absolute;
+  right: 14px;
+  top: 81px;
+  bottom: 82px;
+  width: 326px;
+  overflow: auto;
+  padding: 17px;
+  border-radius: 23px;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 24px;
+  letter-spacing: -0.7px;
+}
+h2 {
+  font-size: 16px;
+  margin: 20px 0 6px;
+}
+p,
+small {
+  color: var(--dim);
+}
+small {
+  font-size: 12px;
+}
+.row,
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.top {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.top button {
+  padding: 8px;
+}
+.row {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 10px 6px;
+}
+.row b,
+.row small {
+  display: block;
+}
+.row svg {
+  margin-left: auto;
+}
+.badge {
+  width: 33px;
+  height: 33px;
+  border-radius: 12px;
+  background: #ffffff0b;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  font-weight: 700;
+  flex: none;
+}
+input,
+.card {
+  border-radius: 13px;
+  background: #ffffff08;
+  border: 1px solid var(--line);
+  padding: 11px 13px;
+  width: 100%;
+  margin: 10px 0;
+}
+input::placeholder {
+  color: var(--dim);
+}
+.primary {
+  background: #b4ddff;
+  color: #101927;
+  font-weight: 600;
+  width: 100%;
+  margin: 9px 0;
+}
+.primary:hover {
+  background: white;
+}
+img {
+  width: 100%;
+  border-radius: 10px;
+}
+#loading,
+#notice {
+  left: 50%;
+  transform: translateX(-50%);
+  top: 48%;
+  color: var(--dim);
+}
+#notice {
+  top: 74px;
+  padding: 6px 13px;
+  font-size: 13px;
+  pointer-events: none;
+  text-align: center;
+}
+#notice:empty,
+#projectbar:empty,
+[hidden] {
+  display: none !important;
+}
+.fade {
+  opacity: 0.32;
+}
+body.open #stage {
+  right: 342px;
+}
+@media (max-width: 850px) {
+  body.open #stage {
+    right: 0;
+    bottom: 41%;
+  }
+  #panel {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    top: auto;
+    width: auto;
+    height: 42%;
+    border-radius: 22px 22px 0 0;
+  }
+  #dock {
+    flex-direction: column;
+    gap: 6px;
+    bottom: 10px;
+    left: 0;
+    right: 0;
+  }
+  .open #dock {
+    display: none;
+  }
+  header {
+    left: 10px;
+    right: 10px;
+    top: 10px;
+  }
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  nav button {
+    min-width: 56px;
+  }
+  #roster {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  #projectbar {
+    max-width: 96vw;
+    overflow: auto;
+  }
+  #projectbar button {
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  #notice {
+    top: 61px;
+    width: max-content;
+    max-width: 90%;
+  }
+  .label {
+    font-size: 11px;
+    padding: 4px 6px;
+    gap: 4px;
+    min-height: 26px;
+  }
+  .tools button {
+    min-height: 40px;
+  }
+  #panel .top {
+    margin-bottom: 5px;
+  }
+  h1 {
+    font-size: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+#tour {
+  color: #a7eaff;
+  font-weight: 600;
+}
+.open #notice {
+  left: calc(50% - 155px);
+}
+@media (max-width: 850px) {
+  .open #notice {
+    left: 50%;
+  }
+  .open:has(#tour:not([hidden])) #dock {
+    display: flex;
+    bottom: calc(42% + 6px);
+  }
+  .open #dock #projectbar,
+  .open #dock button:not(#tour) {
+    display: none;
+  }
+  #notice {
+    font-size: 12px;
+  }
+}
