@@ -147,6 +147,7 @@ function setView(id, save = true) {
       filter,
     })
   if (history.length > 25) history.shift()
+  hovered = -1
   focus = id
   following = false
   filter = ''
@@ -156,7 +157,10 @@ function setView(id, save = true) {
   drawPanel()
   panel.scrollTop = 0
   updateProjects()
-  if (id === 'people') return
+  if (id === 'people') {
+    flight = null
+    return
+  }
   const person = typeof id === 'number',
     size = person
       ? 4.8
@@ -167,9 +171,13 @@ function setView(id, save = true) {
           : 10
   const dir = person
     ? vec(
-        Math.sin(world.people[id].yaw + 0.98),
+        Math.sin(
+          world.people[id].yaw + (agents[id].room === 'lounge' ? 0.26 : 0.98),
+        ),
         0.62,
-        Math.cos(world.people[id].yaw + 0.98),
+        Math.cos(
+          world.people[id].yaw + (agents[id].room === 'lounge' ? 0.26 : 0.98),
+        ),
       ).normalize()
     : homeDir
   move(
@@ -441,8 +449,9 @@ async function refresh() {
     (seen > 0 ? ' · Last seen ' + new Date(seen).toLocaleTimeString() : '') +
     (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
   if (JSON.stringify(data) === JSON.stringify(snap)) return
+  const initial = !snap?.connected
   snap = data
-  setData(roster(data.agents, true), !data.connected)
+  setData(roster(data.agents, true), initial || !data.connected)
 }
 function mode(on) {
   tourStop()
@@ -506,12 +515,18 @@ function labelFrame() {
         ? filter === a.project
         : hot ||
           camera.zoom >= 1.6 ||
+          (live && a.status === 'work') ||
           ((a.source || a.to != null || a.status === 'waiting') && !small()))
-    if (!show) {
+    if (!show || (typeof focus === 'number' && !hot && a.id !== hovered)) {
       b.hidden = true
       continue
     }
-    const info = a.id === hovered || hot || camera.zoom > 2.6 || filter
+    const info =
+      a.id === hovered ||
+      hot ||
+      camera.zoom > 2.6 ||
+      filter ||
+      (live && a.status === 'work')
     const msg =
       dot(a.project) +
       ' ' +
