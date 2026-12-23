@@ -216,35 +216,58 @@ export async function makeWorld(scene) {
       stations[key].push([dx, dz, yaw, 'work'])
     }
   }
+  // Permanent positions let people return to their own group without shuffling.
   stations.lounge = []
-  for (let i = 0; i < 34; i++) {
+  for (const [x, width, colour] of [
+    [-6.12, 3.98, '#514558'],
+    [-2.08, 3.76, '#375567'],
+    [4.06, 8.13, '#396061'],
+  ])
+    box(fixed, colour, x, 0.012, 7.53, width, 0.022, 4.29)
+  for (const [id, x, z] of [
+    [0, -7.03, 6.6],
+    [1, -5.18, 6.6],
+    [32, -7.03, 8.84],
+    [33, -5.18, 8.84],
+  ]) {
+    stations.lounge[id] = [x, z, id % 2 ? -0.19 : 0.37, 'idle']
+  }
+  for (let n = 0; n < 5; n++) {
+    const x = n < 3 ? -3.32 + n * 1.22 : -2.86 + (n - 3) * 1.61
+    const z = n < 3 ? 6.5 : 8.65
+    stations.lounge[n + 2] = [
+      x,
+      z,
+      0.24 * Math.cos(n * 4),
+      n === 3 ? 'gym' : 'idle',
+    ]
+  }
+  for (let n = 0; n < 25; n++) {
     let x,
       z,
-      action = 'idle',
-      yaw = 0
-    if (i < 6) {
-      x = -6.7 + (i % 6) * 2.65
-      z = 6.16
-      if (i < 3 || i === 5) {
-        const bed = sofa.clone()
-        bed.position.set(x, 0, z)
-        fixed.add(bed)
-        action = 'sleep'
-      } else {
-        action = 'gym'
-        box(fixed, '#425671', x, 0.02, z, 1.92, 0.025, 1.08)
-      }
+      pose = 'idle'
+    if (n < 3) {
+      x = 1.48 + n * 2.52
+      z = 5.96
+      const bed = sofa.clone()
+      bed.position.set(x, 0, z)
+      fixed.add(bed)
+      pose = 'sleep'
     } else {
-      x = -7.65 + ((i - 6) % 14) * 1.16
-      z = i < 20 ? 7.63 : 9.19
-      z += 0.23 * Math.sin(i * 2.35)
-      yaw = 0.82 * Math.sin(i * 2.3)
-      if (i % 3 === 0) {
-        action = 'sit'
-        cyl(fixed, '#cb9274', x, 0.16, z, 0.325, 0.32)
-      } else if (i % 4 === 0) action = 'gym'
+      const k = n - 3
+      x = 0.56 + (k % 8) * 0.986 + (k >= 16 ? 0.68 : 0)
+      z = 7.04 + Math.floor(k / 8) * 1.09 + 0.085 * Math.sin(n)
+      if (n % 4 === 0) {
+        pose = 'sit'
+        cyl(fixed, '#cb9274', x, 0.16, z, 0.275, 0.32)
+      } else if (n % 5 === 0) pose = 'gym'
     }
-    stations.lounge.push([x, z, yaw, action])
+    stations.lounge[n + 7] = [
+      x,
+      z,
+      pose === 'sleep' ? 0 : 0.44 * Math.sin(n * 2.33),
+      pose,
+    ]
   }
   // Batch the static environment by material, keeping articulated characters independent.
   decorate(wallSet, rooms, tables)
@@ -276,14 +299,16 @@ export async function makeWorld(scene) {
   scene.traverse((m) => {
     if (m.isMesh) {
       m.receiveShadow = true
-      m.castShadow = !m.material.transparent
+      m.castShadow =
+        !m.material.transparent && m !== gem && m !== globe && !arcs.includes(m)
     }
   })
   const people = Array.from({ length: 34 }, (_, i) => {
     let root = makePerson(i, rank(i))
     scene.add(root)
+    // Characters have moving contact shadows. Only the architecture casts into the light map.
     root.traverse((m) => {
-      if (m.isMesh) m.castShadow = true
+      if (m.isMesh) m.castShadow = false
     })
     let hit = mesh(
       scene,
@@ -302,23 +327,23 @@ export async function makeWorld(scene) {
     shadow.scale.z = 0.72
     return { root, hit, shadow }
   })
-  // Assign permanent lounge positions to avoid shuffling everyone on each arrival.
-  const seats = [
-    11, 14, 15, 16, 18, 19, 32, 20, 7, 9, 21, 0, 22, 10, 1, 2, 3, 23, 4, 5, 6,
-    8, 24, 12, 13, 25, 26, 27, 17, 28, 29, 30, 31, 33,
-  ]
-  const loungeSeat = (id) => seats[id]
   const links = []
   function assign(list, now, instant = false) {
     while (links.length) {
       let l = links.pop()
       scene.remove(l.line, l.dot)
+      l.line.material.dispose()
       l.line.geometry.dispose()
       l.dot.geometry.dispose()
     }
     const counts = {}
-    for (const k in tables)
-      tables[k].visible = list.filter((a) => a.room === k).length <= 6
+    const grouped = Object.groupBy(list, (a) => a.room)
+    let changed = false
+    for (const k in tables) {
+      const visible = (grouped[k]?.length || 0) <= 6
+      if (tables[k].visible !== visible) changed = true
+      tables[k].visible = visible
+    }
     const ordered = [...list].sort(
       (a, b) => a.project.localeCompare(b.project) || a.id - b.id,
     )
@@ -327,13 +352,37 @@ export async function makeWorld(scene) {
         key = stations[a.room] ? a.room : 'lounge',
         idx = counts[key] || 0
       counts[key] = idx + 1
-      let [x, z, yaw, pose] = stations[key][
-        key === 'lounge' ? loungeSeat(a.id) : idx
-      ] || [0, 0, 0, 'idle']
+      let [x, z, yaw, pose] = stations[key][key === 'lounge' ? a.id : idx] || [
+        0,
+        0,
+        0,
+        'idle',
+      ]
       // A dense team switches to standing rows when it outgrows six workstations.
-      if (key !== 'lounge' && list.filter((b) => b.room === key).length > 6) {
-        x = rooms[key][1] + ((idx % 8) - 3.5) * 0.75
-        z = rooms[key][2] + Math.floor(idx / 8) * 1.18 - 1.4
+      if (key !== 'lounge' && grouped[key].length > 6) {
+        const members = ordered.filter((b) => b.room === key)
+        const rows = []
+        for (const member of members) {
+          const width =
+            rank(member.id) === 'chief'
+              ? 1.45
+              : rank(member.id) === 'lead'
+                ? 0.84
+                : 0.68
+          if (!rows.length || rows.at(-1).width + width > 6.4)
+            rows.push({ width: 0 })
+          const row = rows.at(-1)
+          if (member.id === a.id) {
+            row.offset = row.width + width / 2
+          }
+          row.width += width
+        }
+        const row = rows.find((r) => r.offset)
+        x = rooms[key][1] + row.offset - row.width / 2
+        z =
+          rooms[key][2] +
+          (rows.indexOf(row) - (rows.length - 1) / 2) *
+            Math.min(1.25, 3.5 / (rows.length - 1))
         yaw = 0
         pose = 'idle'
       }
@@ -389,6 +438,7 @@ export async function makeWorld(scene) {
       if (people[a.to] && people[a.to].a.status !== 'unknown' && a.to !== a.id)
         link(p, people[a.to], '#ffe9a4')
     }
+    return changed
   }
   function link(from, to, c) {
     const line = new T.Line(
@@ -429,22 +479,33 @@ export async function makeWorld(scene) {
   glow.position.set(0, 1.93, 0)
   glow.scale.set(5, 5, 1)
   scene.add(glow)
-  const sparks = Array.from({ length: 34 }, () =>
-    mesh(scene, new T.SphereGeometry(0.027, 6, 5), '#d0f7ff', 0, 1, 0, false),
+  const sparks = new T.InstancedMesh(
+    new T.OctahedronGeometry(0.034),
+    new T.MeshBasicMaterial({ color: '#d0f7ff' }),
+    34,
   )
+  const sparkMatrix = new T.Matrix4()
+  sparks.frustumCulled = false
+  scene.add(sparks)
+  const projected = new T.Vector3()
   function update(t, reduced, camera, focus) {
-    const reverse = camera.position.z < 0
+    camera.updateMatrixWorld()
+    const reverse = camera.getWorldDirection(projected).z > 0
     for (const p of kit.children)
       if (/_(back|rail)$/.test(p.name)) p.visible = !reverse
     decor.visible = !reverse
-    sparks.forEach((s, i) => {
+    for (let i = 0; i < sparks.count; i++) {
       const a = t * 0.6 + i * 7.7
-      s.position.set(
-        Math.sin(a) * 1.21,
-        0.36 + ((i * 0.37 + t * 0.31) % 2.53),
-        Math.cos(a) * 1.21,
+      sparks.setMatrixAt(
+        i,
+        sparkMatrix.makeTranslation(
+          Math.sin(a) * 1.21,
+          0.36 + ((i * 0.37 + t * 0.31) % 2.53),
+          Math.cos(a) * 1.21,
+        ),
       )
-    })
+    }
+    sparks.instanceMatrix.needsUpdate = true
     let time = reduced ? 0 : t
     gem.rotation.y = time * 0.48
     gem.position.y = 1.93 + Math.sin(time * 2) * 0.105
@@ -452,7 +513,6 @@ export async function makeWorld(scene) {
     arcs.forEach((m, i) => (m.rotation.y = time * 0.4 + i * 2))
     people.forEach((p, i) => {
       const { root, pose, route } = p
-      root.visible = true
       root.scale.setScalar(
         (p.highlight === false ? 0.73 : 1) *
           (p.a.status === 'unknown' ? 0.85 : 1),
@@ -469,11 +529,26 @@ export async function makeWorld(scene) {
           root.rotation.y = p.yaw
         }
       }
+      projected.copy(root.position)
+      projected.y += 0.65
+      projected.project(camera)
+      root.visible = p.shadow.visible =
+        Math.abs(projected.x) < 1 + (2 * camera.zoom) / camera.right &&
+        Math.abs(projected.y) < 1 + (2 * camera.zoom) / camera.top
+      if (!root.visible) return
+      root.userData.detail(camera.zoom >= 2.3 || focus === i)
       root.userData.pose(time, p.route ? 'walk' : pose)
+      const { height, radius } = root.userData
+      const size = Math.max(1, radius / 0.33)
       p.hit.position.copy(root.position)
-      p.hit.position.y = 0.62
-      p.hit.scale.x = pose === 'sleep' ? 2.1 : 1
+      p.hit.position.y = height * 0.5
+      p.hit.scale.set(
+        pose === 'sleep' && !p.route ? 2.1 : size,
+        Math.max(0.8, height / 1.28),
+        size,
+      )
       p.shadow.position.set(root.position.x, 0.042, root.position.z)
+      p.shadow.scale.set(radius / 0.34, 1, radius / 0.46)
     })
     for (const { from, to, line, dot } of links) {
       let a = from.root ? pin(from) : from,

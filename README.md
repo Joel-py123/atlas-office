@@ -34,7 +34,11 @@ Run from the checkout instead of npm start:
 - `node live.mjs` uses T3 CLI thread metadata.
 - `npm run live` also reads an optional local projection of provider-native worker metadata. It expects the T3 environment, including T3CODE_HOME, and the schema tested with T3 Code 0.1.17. Use CLI-only mode if that schema changes.
 
-Open [Live](http://127.0.0.1:4317/#live). The local server refreshes on request, at most once in 14 seconds. Keep the T3 server running. Worker seats are assigned within the current connector process. Native workers use the parent’s configured room, and link back to the parent for messaging. Regular threads can link directly. The optional native connector can report a recent completed web search when the recorded action is attributable. It does not read chat transcripts. It cannot recognize every tool or vault lookup.
+The live launcher starts in [Live](http://127.0.0.1:4317/#live). Use [Demo](http://127.0.0.1:4317/#demo) for the fictional tour. Keep the T3 server running. The default connector watches selected threads and refreshes about every 14 seconds. To follow active projects across this T3 installation, enable [local discovery](connectors/README.md#choose-the-threads) in the private configuration and run `npm run live`. Discovery checks for changes about every two seconds. Thread titles require a separate opt-in. The connector uses metadata and does not read chat transcripts.
+
+Select the activity summary for recorded helpers, waiting work, recent finishes and assignments beyond the available seats. A running parent alone is insufficient evidence of a swarm. Roles and rooms are display assignments. Native workers link back to their parent for messaging. A completed web search can be shown when attributable. Some tools, vault lookups and jobs outside T3 may leave no activity record.
+
+To share a saved decision locally in People, optionally create `~/.atlas-office/review.json` with an array of up to eight entries like `[{"role":"Quality","question":"What was checked?","answer":"Camera movement with animation on."}]`. Use Delivery or Quality. The live launcher makes this text available to local clients. Keep sensitive content out. Reopen Live to reload it.
 
 To personalize the demo, create `~/.atlas-office/projects.json` with an array of up to four display names, for example `["Orchard","Workshop","Library","Studio"]`. Restart live.mjs. These aliases also set shirt colours for matching projects. They never alter the source tasks.
 
@@ -51,6 +55,8 @@ This PC must be online while it hosts a live office. For another trusted device,
 Stop the server to disconnect. No startup task is installed. Back up your private mappings before removing the checkout. The private configuration, signal files, PNGs and snapshot in your home directory remain until you remove them. If a port is busy set OFFICE_PORT to a free port, and use that port in the URL. If the scene fails to load, check WebGL 2, the build and the local model file. Run npm ci and npm run build again after updating.
 
 ## Develop and verify
+
+- To check frame pacing, run `npm run check:motion` after building and installing Playwright Chromium. It drags the camera, zooms and opens a worker with motion enabled at 1280 × 800. It verifies movement and selection, requires average and orbit rates of at least 30 FPS, and checks that 95% of frame intervals take at most 34 ms. Check the printed renderer. A software GPU, a remote preview or an obscured window may give different results. For smooth local interaction, open the loopback address in a hardware-accelerated browser.
 
 - [Sculta](https://github.com/wrong-nebula/sculta) v0.4.7 produced the architecture and reusable desk and sofa kit in [campus.sculta](models/campus.sculta). Export the complete scene as `public/campus.glb` with scene enabled. Furniture templates are authored at the origin and repositioned in the renderer. Preserve the node names. The character geometry, rig, illustrations, effects and controls run in Three.js. No Sculta installation is needed for viewing.
 - `npm test` runs offline connector and bridge tests. For browser tests run `npx playwright install chromium`, `npm run build` and `npm run check`. Run `node checks/checkpoints.mjs` to recreate fictional previews before building. Use a disposable checkout for clean-install checks.

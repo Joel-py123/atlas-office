@@ -22,7 +22,7 @@ import {
 } from 'node:path'
 import { parseArgs } from 'node:util'
 
-const uuid = (value) =>
+export const uuid = (value) =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
 const label = (value, limit) =>
@@ -31,8 +31,22 @@ const label = (value, limit) =>
   value.length <= limit &&
   /^[\p{L}\p{N}\p{M} .,()&'!?–-]+$/u.test(value)
 
-function validate({ projectId, seats }) {
+function validate({
+  projectId,
+  seats,
+  discoverActive = false,
+  includeTitles = false,
+  projectAliases = {},
+}) {
   if (
+    typeof discoverActive !== 'boolean' ||
+    typeof includeTitles !== 'boolean' ||
+    !projectAliases ||
+    typeof projectAliases !== 'object' ||
+    Array.isArray(projectAliases) ||
+    Object.entries(projectAliases).some(
+      ([id, name]) => !uuid(id) || !label(name, 48),
+    ) ||
     !uuid(projectId) ||
     !Array.isArray(seats) ||
     !seats.length ||
@@ -59,6 +73,9 @@ function indexThreads(rows, projectId) {
   const environments = new Set()
   if (!Array.isArray(rows)) throw Error('Unexpected T3 response')
   for (const row of rows) {
+    // Workflow and MCP identifiers are not manually mappable UUIDs. Never
+    // use them to establish the trusted environment for other links.
+    if (/^(?:workflow|mcp|thread:project):/.test(row.threadId)) continue
     const environment = row.link?.split('/')[4]
     environments.add(environment)
     if (
@@ -84,7 +101,7 @@ function indexThreads(rows, projectId) {
   return threads
 }
 
-function activity(row) {
+export function activity(row) {
   if (row.waitingForInput) return ['waiting', 'T3 is waiting for input.']
   if (row.blockedOnThreadWait)
     return ['waiting', 'T3 is waiting for another thread.']
@@ -238,12 +255,14 @@ export function poll(settings, events, list, native) {
   try {
     const config = read(privateFile(settings))
     validate(config)
-    const rows = list(config.projectId)
+    if (config.discoverActive && !native)
+      throw Error('Discovery requires native access')
+    const rows = list(config.projectId, config.discoverActive)
     data = snapshot(config, rows)
     if (native) data = native(data, config, rows)
     for (const agent of data.agents) {
       const row = rows.find((row) => row.threadId === agent.assignmentId)
-      if (row?.latestRunId) agent.runKey = row.latestRunId
+      if (row?.latestRunId) agent.runKey ??= row.latestRunId
     }
   } catch {
     data = {

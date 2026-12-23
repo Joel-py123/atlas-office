@@ -1,4 +1,4 @@
-# Connect one local T3 project
+# Connect local T3 activity
 
 The demo works without this connector. To see real thread states, run a separate local process with **Node 24.2+** and a trusted [T3 CLI](https://t3.codes/docs/cli) attached to your running T3 server. The Windows desktop launcher was checked with T3 **0.1.17** and Node **24.18.1**. Other versions and platforms need verification.
 
@@ -32,12 +32,33 @@ Review the private file before polling. The starter mapping assigns seat 0 to Bu
 }
 ```
 
-- Use seats 0–1 for orchestrators, 2–6 for leads and 7–31 for workers. Select `research`, `build`, `review`, `video` or `debug` explicitly. The connector never guesses a role or room from a title.
+- Use seats 0–1 for orchestrators, 2–6 for leads and 7–31 for workers. Select `research`, `build`, `review`, `video` or `debug` explicitly. The connector never guesses a room from a title.
 - Each thread has one seat. The bridge flags two distinct threads claiming the same seat as a conflict. Remove old mappings when reassigning a seat. The process reloads the file on every poll.
 - Write short shareable labels, up to 48 characters for the project and 120 for the task. Use ordinary words and punctuation. Never include credentials, URLs, paths or private content. Anyone who can reach the local office can see the labels and links.
 - To choose a different private mapping, pass `--config` with the same absolute JSON path during setup and polling. Keep both files outside the checkout, in an account-private directory without cloud sync.
 
-## Start and verify
+## Follow active work across local projects
+
+The default follows selected threads in a single project. For a live view of this computer, add the following **optional fields** to the existing private mapping, alongside `projectId` and `seats`. Keep at least one pinned thread available in the original project so the connector can verify the T3 environment.
+
+```json
+{
+  "discoverActive": true,
+  "includeTitles": false,
+  "projectAliases": {
+    "00000000-0000-4000-8000-000000000009": "Orchard"
+  }
+}
+```
+
+Run `npm run live` from the built office checkout with the T3 CLI and `T3CODE_HOME` available. Open [Live](http://127.0.0.1:4317/#live). The local server uses a separate worker for the CLI. It reads the local projection on demand, at most once per 1.5 seconds, and rechecks the CLI session every 30 seconds while viewed. Stopping T3 can therefore take a short time to appear. If the database, CLI or original project is unavailable, the feed disconnects. Set `discoverActive` to false to return to the selected threads.
+
+- **Privacy.** Discovery covers this T3 installation across local projects. Keep it on a trusted single-user PC. The optional alias map links project UUIDs to short display names. Unmapped projects get opaque labels. With `includeTitles` set to true, short thread titles and helper names may appear in the private snapshot and local UI. Filters reject many paths and likely credentials, but a title can still contain private information. Leave this off if titles are sensitive. Mapped labels always win.
+- **Work and seats.** Pins reserve their positions. With titles enabled, helpers named exactly “Delivery orchestrator” or “Quality orchestrator” can take a free matching seat. Other parents use free seats 2–6 first, then 0–1. Unmapped work defaults to Build. Other helpers use seats 7–31 and inherit the parent’s room and project. A seat is a display identity. It does not certify the underlying agent’s role. Helper counts include active helpers beyond capacity. The unmapped count reports assignments that could not get a seat.
+- **Checking a swarm.** Select the activity summary to see how many helpers T3 currently reports as active or waiting. A parent alone cannot confirm a swarm. Recent helpers lists up to five recorded endings within 15 minutes. A completed run does not establish that the work was correct. Activity launched outside T3 may leave no T3 child records.
+- **Scope.** The connector reads IDs, times, statuses and optionally titles from local thread, run and subagent projections. It ignores archived and deleted parent threads. A native child must match its parent's current active run. An app-owned delegate can have its own run and outlive its parent. The connector uses the CLI-verified environment for UUID links. Native workers and delegates with unsupported IDs use a parent link when one is available. If no safe destination exists, the link is omitted.
+
+## Start and verify the standalone polling process
 
 Build the office using the main README. In a terminal at the office checkout, run
 
@@ -69,7 +90,7 @@ node connectors/t3.mjs --native
 
 This optional mode uses Node's built-in SQLite reader with a read-only connection and query-only mode. It reads selected ID, status and time columns from `orchestration_v2_projection_subagents` and checks for pending requests in `orchestration_v2_projection_runtime_requests` under `T3CODE_HOME/userdata/statev2.sqlite`. It never selects transcript or payload columns. These are internal tables. If the schema changes or the file is unavailable, the poll fails closed. Remove `--native` to return to CLI-only operation.
 
-Only direct provider-native children from each mapped thread's latest run qualify. Each gets the parent's project and room as a display convention, a generic task label and a link through that parent. An opaque assignment key ties each seat to a recorded parent, run and worker ID. The connector keeps allocations during polling and reserves manually assigned seats first. Seats 7–31 may be reassigned on restart or when mappings change. Overflowing active workers add to the unmapped count. Ended workers show unknown availability. App-owned delegations, deeper descendants and earlier runs are outside this view.
+With discovery off, only direct provider-native children from each mapped thread's latest run qualify. Each gets the parent's project and room as a display convention, a generic task label and a link through that parent. An opaque assignment key ties each seat to a recorded parent, run and worker ID. The connector keeps allocations during polling and reserves manually assigned seats first. Seats 7–31 may be reassigned on restart or when mappings change. Overflowing active workers add to the unmapped count. Ended workers show unknown availability. App-owned delegations, deeper descendants and earlier runs are outside this selected view.
 
 Native mode also shows the latest recorded command, file change, web search or explicit test event when available. It selects only type, status and time from `orchestration_v2_projection_turn_items`, filtering by thread and run. On 0.1.17, native child items can lack a run ID. These qualify only for a unique child thread within the worker's recorded lifetime. Missing or ambiguous records leave the generic description. The six-character worker label stays stable for that assignment.
 
@@ -77,7 +98,7 @@ The web cue lasts up to 30 seconds from a completed search on a working seat. Du
 
 ## What reaches the office
 
-Every 15 seconds the default connector requests `t3 thread list --json --project UUID`. T3 includes titles in this metadata. The connector discards them and writes a single snapshot by atomic rename. It never requests message bodies, opens threads, marks deliveries, starts runs or sends replies. The top timestamp records the last successful poll. Each seat retains the thread or worker's own update time.
+Every 15 seconds the standalone connector requests `t3 thread list --json --project UUID`. T3 includes titles in this metadata. The connector discards the CLI titles and writes a single snapshot by atomic rename. It never requests message bodies, opens threads, marks deliveries, starts runs or sends replies. The top timestamp records the last successful poll. Each seat retains the thread or worker's own update time.
 
 - Waiting for input or another thread takes priority over running. Queued and failed jobs also appear as waiting, with the reason in the detail. Only an explicit idle state without pending work means idle. A completed, interrupted or missing run leaves availability unknown.
 - Unmapped active threads contribute to a count. Only exact mapped thread IDs get seats by default. A thread can represent multiple runs. This feed cannot establish vault reads, which sites were visited, handoffs, screenshots or the number of hidden workers.

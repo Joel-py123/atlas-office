@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { isAbsolute } from 'node:path'
+import { discover } from './discovery.mjs'
 
 // T3 0.1.17 excludes subagents from the CLI list. Restrict this optional
 // projection to provider-native children of a listed, explicitly mapped run.
@@ -98,8 +99,16 @@ export function addNative(data, config, rows, file, previous = new Map()) {
   const children = new Map()
   try {
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN')
-    const list = db.prepare(query)
     const describe = actionReader(db)
+    if (config.discoverActive)
+      return discover(data, config, db, previous, describe)
+    data.coverage = {
+      scope: 'mapped',
+      runningChildren: 0,
+      waitingChildren: 0,
+      recent: [],
+    }
+    const list = db.prepare(query)
     for (const parent of data.agents) {
       const { latestRunId } = rows.find(
         (row) => row.threadId === parent.assignmentId,
@@ -124,6 +133,9 @@ export function addNative(data, config, rows, file, previous = new Map()) {
         if (children.has(assignmentId))
           throw Error('Duplicate native assignment')
         const [status, detail] = state(row)
+        if (status === 'work') data.coverage.runningChildren++
+        if (status === 'waiting' && row.status !== 'failed')
+          data.coverage.waitingChildren++
         const worker = {
           assignmentId,
           project: parent.project,

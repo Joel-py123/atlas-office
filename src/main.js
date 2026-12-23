@@ -27,6 +27,7 @@ import {
   rooms,
   projectColor,
   names,
+  rank,
   role,
   roster,
   demo,
@@ -98,6 +99,10 @@ let w,
   lastContact = 0,
   hovered = -1,
   touring = false
+let dirty = true,
+  lastScene = '',
+  refreshTimer,
+  review = []
 const map = new Map(),
   tags = [],
   ray = new T.Raycaster()
@@ -106,6 +111,9 @@ const small = () => innerWidth <= 850
 const dot = (p) =>
   '<b class="chip" style="--accent:' + projectColor(p) + '"></b>'
 function resize() {
+  dirty = true
+  const prevW = w,
+    prevH = h
   w = stage.clientWidth
   h = stage.clientHeight
   if (!w || !h) return
@@ -113,7 +121,7 @@ function resize() {
     (28 * h) / w,
     (18.55 * h) / Math.max(1, h - (small() ? 152 : 136)),
   )
-  render.setSize(w, h)
+  if (prevW !== w || prevH !== h) render.setSize(w, h)
   camera.top = span / 2
   camera.bottom = -span / 2
   camera.right = (span * w) / h / 2
@@ -122,11 +130,14 @@ function resize() {
 }
 function locationOf(id) {
   if (typeof id === 'number')
-    return world.people[id].root.position.clone().add(vec(0, 0.63, 0))
+    return world.people[id].root.position
+      .clone()
+      .add(vec(0, (world.people[id].root.userData.height || 1.26) * 0.54, 0))
   const [, x, z] = rooms[id] || ['', 0, 0]
   return vec(x, 0.6, z)
 }
-function move(target, dir, zoom) {
+function move(target, dir, zoom, duration = 285) {
+  dirty = true
   flight = {
     a: controls.target.clone(),
     b: target,
@@ -135,6 +146,7 @@ function move(target, dir, zoom) {
     start: performance.now(),
     z: camera.zoom,
     zoom,
+    duration,
   }
 }
 function setView(id, save = true) {
@@ -163,7 +175,11 @@ function setView(id, save = true) {
   }
   const person = typeof id === 'number',
     size = person
-      ? 4.8
+      ? rank(id) === 'chief'
+        ? 5
+        : rank(id) === 'lead'
+          ? 3.8
+          : 3.1
       : id === 'lounge'
         ? 21
         : id === 'brain' || id === 'web'
@@ -223,14 +239,121 @@ function row(a) {
     ' · ' +
     displayStatus[a.status] +
     '</b><small>' +
-    escape(a.project || role(a.id)) +
+    escape(
+      [a.project, role(a.id).split(' · ')[0]].filter(Boolean).join(' · '),
+    ) +
     ' · ' +
     escape(a.task) +
     '</small></span></button>'
   )
 }
+function activityDetails() {
+  const c = snap?.coverage
+  const recent = c?.recent || []
+  const scope =
+    c?.scope === 'active'
+      ? 'Active T3 projects on this PC'
+      : snap?.source === 'T3'
+        ? 'Selected T3 conversations only'
+        : 'Local event feed'
+  return (
+    '<div class="coverage"><small>' +
+    escape(scope) +
+    '<span id="last-seen">' +
+    (lastContact
+      ? ' · Last seen ' + new Date(lastContact).toLocaleTimeString()
+      : '') +
+    '</span></small>' +
+    (c
+      ? '<p>' +
+        c.runningChildren +
+        ' running helper' +
+        (c.runningChildren === 1 ? '' : 's') +
+        ' · ' +
+        c.waitingChildren +
+        ' waiting</p>'
+      : '') +
+    (snap?.unmapped
+      ? '<p>' + snap.unmapped + ' assignments outside this view.</p>'
+      : '') +
+    (recent.length
+      ? '<details id="recent"><summary>Recent helpers</summary>' +
+        recent
+          .map(
+            (r) =>
+              '<small>' +
+              escape(r.task) +
+              ' · ' +
+              escape(r.status) +
+              ' · ' +
+              new Date(r.updatedAt).toLocaleTimeString() +
+              '</small>',
+          )
+          .join('') +
+        '</details>'
+      : '') +
+    (review.length
+      ? '<details id="review"><summary>Saved orchestrator Q&amp;A</summary>' +
+        review
+          .map(
+            (r) =>
+              '<h2>' +
+              escape(r.question) +
+              '</h2><p><b>' +
+              escape(r.role) +
+              '</b> · ' +
+              escape(r.answer) +
+              '</p>',
+          )
+          .join('') +
+        '</details>'
+      : '') +
+    '<small>Office names and roles are seat labels. Unconfirmed seats have no current status.</small></div>'
+  )
+}
+function groups(group) {
+  const buckets = new Map()
+  for (const a of group) {
+    const title =
+      live && a.status === 'work'
+        ? 'Working'
+        : live && a.status === 'waiting'
+          ? 'Waiting'
+          : a.id >= 32
+            ? 'Portfolio'
+            : rank(a.id) === 'chief'
+              ? 'Orchestrators'
+              : rank(a.id) === 'lead'
+                ? 'Supervisors'
+                : 'Workers'
+    if (!buckets.has(title)) buckets.set(title, [])
+    buckets.get(title).push(row(a))
+  }
+  return [
+    'Working',
+    'Waiting',
+    'Orchestrators',
+    'Supervisors',
+    'Workers',
+    'Portfolio',
+  ]
+    .filter((k) => buckets.has(k))
+    .map(
+      (k) =>
+        '<section class="roster-group"><h2>' +
+        k +
+        '</h2>' +
+        buckets.get(k).join('') +
+        '</section>',
+    )
+    .join('')
+}
 function drawPanel() {
   if (focus === null) return
+  const opened = Array.from(
+    panel.querySelectorAll('details[open]'),
+    (el) => el.id,
+  )
   const prev = panel.querySelector('input'),
     value = prev?.value || '',
     editing = prev === document.activeElement,
@@ -250,7 +373,9 @@ function drawPanel() {
   }
   if (!a) {
     const group = members(focus)
-    if (live && (focus === 'people' || focus === 'lounge'))
+    if (live && focus === 'people')
+      panel.insertAdjacentHTML('beforeend', activityDetails())
+    if (live && focus === 'lounge')
       panel.insertAdjacentHTML(
         'beforeend',
         '<p>Unconfirmed characters are parked here. Their availability is unknown.</p>',
@@ -262,7 +387,9 @@ function drawPanel() {
       )
     else if (!group.length)
       panel.insertAdjacentHTML('beforeend', '<p>No current activity here.</p>')
-    panel.insertAdjacentHTML('beforeend', group.map(row).join(''))
+    panel.insertAdjacentHTML('beforeend', groups(group))
+    for (const el of panel.querySelectorAll('details'))
+      el.open = opened.includes(el.id)
     const input = panel.querySelector('input')
     if (input) {
       input.oninput = () =>
@@ -285,12 +412,16 @@ function drawPanel() {
     panel.insertAdjacentHTML(
       'beforeend',
       '<p>' +
+        (live ? 'Office role · ' : '') +
         role(a.id) +
         ' · ' +
         displayStatus[a.status] +
         '</p><div class="card">' +
         (a.project ? dot(a.project) + ' ' + escape(a.project) + ' · ' : '') +
         rooms[a.room][0] +
+        (live && snap?.source === 'T3' && a.room !== 'lounge'
+          ? ' · Assigned room'
+          : '') +
         '<h2>' +
         escape(a.task) +
         '</h2><p>' +
@@ -337,7 +468,7 @@ function drawPanel() {
           ? '<h2>Booking screen · demo</h2><p>Selection enabled</p><a target="_blank" rel="noopener" href="/orbit-selected.png"><img alt="Selected date" src="/orbit-selected.png"></a><details><summary>Compare earlier version</summary><a target="_blank" rel="noopener" href="/orbit-draft.png"><img alt="Earlier date picker" src="/orbit-draft.png"></a></details>'
           : '') +
         (a.viaLead
-          ? '<small>Native worker · use the parent conversation. Office names are local aliases.</small>'
+          ? '<small>Use the parent conversation for this worker. Office names are local aliases.</small>'
           : '') +
         (a.thread
           ? '<a class="primary" rel="noreferrer" target="_blank" href="' +
@@ -363,6 +494,7 @@ function drawPanel() {
   })
 }
 function updateProjects() {
+  dirty = true
   const bar = $('#projectbar')
   bar.replaceChildren()
   for (const p of new Set(agents.map((a) => a.project).filter(Boolean))) {
@@ -378,8 +510,9 @@ function updateProjects() {
   for (const p of world.people) p.highlight = !filter || p.a.project === filter
 }
 function setData(data, instant = false) {
+  dirty = true
   agents = data
-  world.assign(data, t, instant)
+  if (world.assign(data, t, instant)) render.shadowMap.needsUpdate = true
   drawPanel()
   updateProjects()
 }
@@ -395,7 +528,7 @@ let tourIndex = 0
 function tourStop() {
   touring = false
   $('#tour').textContent = 'Take tour'
-  $('#notice').textContent = ''
+  if (!live) $('#notice').textContent = ''
   changeAt = t + 12
 }
 function advance() {
@@ -426,6 +559,7 @@ function showTour() {
     tourIndex === tour.length - 1 ? 'Finish' : 'Next stop'
 }
 async function refresh() {
+  clearTimeout(refreshTimer)
   if (!live) return
   const stamp = ++epoch
   let data
@@ -440,23 +574,68 @@ async function refresh() {
     data = { connected: false, source: 'Feed offline', agents: [] }
   }
   if (!live || epoch !== stamp) return
+  refreshTimer = setTimeout(refresh, 2000)
   if (data.connected && Date.parse(data.updatedAt) > 0)
     lastContact = Date.parse(data.updatedAt)
   const seen = lastContact || Date.parse(data.updatedAt)
-  $('#notice').textContent =
-    data.source +
-    (data.connected ? ' · Connected' : ' · Activity unconfirmed') +
-    (seen > 0 ? ' · Last seen ' + new Date(seen).toLocaleTimeString() : '') +
-    (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
-  if (JSON.stringify(data) === JSON.stringify(snap)) return
+  const active = data.agents.filter((a) => a.status === 'work').length
+  const waiting = data.agents.filter((a) => a.status === 'waiting').length
+  const notice = $('#notice')
+  const scope =
+    data.source === 'T3' && data.coverage?.scope !== 'active'
+      ? ' · Selected only'
+      : ''
+  const summary = data.connected
+    ? data.source +
+      ' · ' +
+      (active ? active + ' working' : 'No confirmed work') +
+      (data.coverage
+        ? (data.coverage.runningChildren && !data.unmapped
+            ? ' incl. '
+            : ' · ') +
+          data.coverage.runningChildren +
+          (data.coverage.runningChildren === 1 ? ' helper' : ' helpers')
+        : '') +
+      (waiting ? ' · ' + waiting + ' waiting' : '') +
+      scope +
+      (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
+    : data.source + ' · Activity unconfirmed'
+  if (notice.textContent !== summary) notice.textContent = summary
+  notice.classList.toggle('connected', data.connected)
+  notice.title =
+    (seen > 0
+      ? 'Last seen ' + new Date(seen).toLocaleTimeString() + ' · '
+      : '') + 'View activity'
+  const clock = $('#last-seen')
+  if (clock && lastContact)
+    clock.textContent =
+      ' · Last seen ' + new Date(lastContact).toLocaleTimeString()
+  const signature = JSON.stringify({ ...data, updatedAt: undefined })
+  if (signature === lastScene) return
+  lastScene = signature
   const initial = !snap?.connected
   snap = data
-  setData(roster(data.agents, true), initial || !data.connected)
+  const next = roster(data.agents, true)
+  if (
+    typeof focus === 'number' &&
+    agents[focus].occupant !== next[focus].occupant
+  ) {
+    history = []
+    setView('people', false)
+    move(vec(0, 0, 0), homeDir, 1)
+  }
+  setData(next, initial || !data.connected)
 }
 function mode(on) {
   tourStop()
   $('#tour').hidden = on
   live = on
+  lastScene = ''
+  const notice = $('#notice')
+  notice.className = on ? 'live' : ''
+  notice.disabled = !on
+  notice.title = ''
+  notice.onclick = on ? () => setView('people') : null
   lastContact = 0
   snap = null
   epoch++
@@ -469,7 +648,16 @@ function mode(on) {
   step = 0
   changeAt = t + 12
   setData(on ? roster([], true) : demo(0), true)
-  if (on) refresh()
+  if (on) {
+    refresh()
+    fetch('/api/review', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((notes) => {
+        review = notes
+        if (live && focus === 'people') drawPanel()
+      })
+      .catch(() => {})
+  }
 }
 function marker(id, label, cls) {
   const b = document.createElement('button')
@@ -483,8 +671,9 @@ function place(el, pos, show = true) {
   const p = pos.project(camera),
     x = ((p.x + 1) * w) / 2,
     y = ((1 - p.y) * h) / 2
-  el.hidden =
+  const hidden =
     !show || x < 20 || x > w - 20 || y < (small() ? 60 : 65) || y > h - 34
+  if (el.hidden !== hidden) el.hidden = hidden
   if (!el.hidden)
     el.style.transform =
       'translate(' +
@@ -518,7 +707,7 @@ function labelFrame() {
           (live && a.status === 'work') ||
           ((a.source || a.to != null || a.status === 'waiting') && !small()))
     if (!show || (typeof focus === 'number' && !hot && a.id !== hovered)) {
-      b.hidden = true
+      if (!b.hidden) b.hidden = true
       continue
     }
     const info =
@@ -538,7 +727,7 @@ function labelFrame() {
     }
     let pt = p.root.position
       .clone()
-      .add(vec(0, p.pose === 'sleep' ? 0.99 : 1.75, 0))
+      .add(vec(0, (p.root.userData.height || 1.3) + 0.42, 0))
     place(b, pt)
     if (!b.hidden) {
       const x = (pt.x * w) / 2,
@@ -557,15 +746,20 @@ function labelFrame() {
   }
 }
 function frame(now) {
+  requestAnimationFrame(frame)
+  if (paused && !dirty && !flight) return
+  dirty = false
   const dt = Math.min(0.25, (now - last) / 1000)
   last = now
   if (!paused) t += dt
   if (!live && !touring && t >= changeAt) advance()
-  world.update(t, paused, camera, focus)
   if (flight) {
     const { start, a, b, from, dir, z, zoom } = flight
-    let k = paused ? 1 : Math.min(1, (now - start) / 820)
-    k = k * k * (3 - 2 * k)
+    let k = paused
+      ? 1
+      : T.MathUtils.clamp((now - start) / flight.duration, 0, 1)
+    const done = k === 1
+    k = 1 - (1 - k) ** 3
     controls.target.lerpVectors(a, following ? locationOf(focus) : b, k)
     camera.position
       .lerpVectors(from, dir, k)
@@ -574,16 +768,16 @@ function frame(now) {
       .add(controls.target)
     camera.zoom = z + (zoom - z) * k
     camera.updateProjectionMatrix()
-    if (k >= 1) flight = null
+    if (done) flight = null
   } else if (following) {
     const point = locationOf(focus)
     camera.position.add(point.clone().sub(controls.target))
     controls.target.copy(point)
   }
   controls.update()
+  world.update(t, paused, camera, focus)
   render.render(scene, camera)
   labelFrame()
-  requestAnimationFrame(frame)
 }
 function bind() {
   for (const [k, [name, , , c, i]] of Object.entries(rooms)) {
@@ -595,6 +789,7 @@ function bind() {
   names.forEach((name, i) => tags.push(marker(i, name, 'name')))
   let start
   canvas.onpointermove = (e) => {
+    dirty = true
     if (e.buttons || e.pointerType === 'touch') return
     ray.setFromCamera(
       { x: (e.clientX / w) * 2 - 1, y: 1 - (e.clientY / h) * 2 },
@@ -602,12 +797,13 @@ function bind() {
     )
     hovered =
       ray.intersectObjects(
-        world.people.map((p) => p.hit),
+        world.people.filter((p) => p.root.visible).map((p) => p.hit),
         false,
       )[0]?.object.userData.id ?? -1
     canvas.style.cursor = hovered >= 0 ? 'pointer' : 'grab'
   }
   canvas.onpointerleave = () => {
+    dirty = true
     hovered = -1
   }
   canvas.onpointerdown = (e) => {
@@ -625,7 +821,7 @@ function bind() {
       camera,
     )
     let pick = ray.intersectObjects(
-      world.people.map((p) => p.hit),
+      world.people.filter((p) => p.root.visible).map((p) => p.hit),
       false,
     )[0]
     if (pick) {
@@ -650,8 +846,14 @@ function bind() {
     }
   }
   $('#roster').onclick = () => setView('people')
-  $('#live').onclick = () => mode(true)
-  $('#demo').onclick = () => mode(false)
+  $('#live').onclick = () => {
+    window.history.replaceState(null, '', '#live')
+    mode(true)
+  }
+  $('#demo').onclick = () => {
+    window.history.replaceState(null, '', '#demo')
+    mode(false)
+  }
   $('#back').onclick = back
   $('#home').onclick = () => {
     if (touring) tourStop()
@@ -659,6 +861,7 @@ function bind() {
   }
   $('#next').onclick = advance
   $('#motion').onclick = () => {
+    dirty = true
     paused = !paused
     pauseUI()
   }
@@ -670,7 +873,12 @@ function bind() {
       move(
         controls.target.clone(),
         camera.position.clone().sub(controls.target).normalize(),
-        T.MathUtils.clamp(camera.zoom * f, 0.6, 12),
+        T.MathUtils.clamp(
+          (flight?.duration === 115 ? flight.zoom : camera.zoom) * f,
+          0.6,
+          12,
+        ),
+        115,
       )
   window.onkeydown = (e) => {
     if (e.key === 'Escape') back()
@@ -680,6 +888,9 @@ function bind() {
     if (e.key === '-') $('#minus').click()
   }
   window.onresize = resize
+  controls.addEventListener('change', () => {
+    dirty = true
+  })
   controls.addEventListener('start', () => {
     flight = null
     following = false
@@ -694,8 +905,13 @@ function pauseUI() {
   b.setAttribute('aria-label', b.title)
 }
 async function boot() {
-  render = new T.WebGLRenderer({ canvas, alpha: true, antialias: true })
-  render.setPixelRatio(Math.min(1.75, devicePixelRatio))
+  render = new T.WebGLRenderer({
+    canvas,
+    alpha: true,
+    antialias: true,
+    powerPreference: 'high-performance',
+  })
+  render.setPixelRatio(Math.min(1.25, devicePixelRatio))
   camera.position.copy(homeDir).multiplyScalar(44)
   controls = new OrbitControls(camera, canvas)
   controls.minZoom = 0.6
@@ -705,12 +921,14 @@ async function boot() {
   controls.zoomToCursor = true
   scene.add(new T.HemisphereLight(0xfffbf4, 0xa3baff, 1.44))
   render.shadowMap.enabled = true
+  render.shadowMap.autoUpdate = false
+  render.shadowMap.needsUpdate = true
   render.shadowMap.type = T.PCFShadowMap
   const sun = new T.DirectionalLight(0xffead9, 2.25)
   sun.position.set(-9, 17, 8)
   scene.add(sun)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.set(1024, 1024)
   Object.assign(sun.shadow.camera, {
     left: -17,
     right: 17,
@@ -726,7 +944,10 @@ async function boot() {
   const fill = new T.DirectionalLight(0x9bcaff, 0.92)
   fill.position.set(6, 5, -10)
   scene.add(fill)
+  let startLive = location.hash === '#live'
   try {
+    if (!location.hash)
+      startLive = (await (await fetch('/api/mode')).json()).live === true
     setProjects(await (await fetch('/api/projects')).json())
   } catch {
     /* portable demo uses its own names */
@@ -735,8 +956,7 @@ async function boot() {
   bind()
   pauseUI()
   resize()
-  mode(location.hash === '#live')
-  setInterval(refresh, 5000)
+  mode(startLive)
   $('#loading').hidden = true
   requestAnimationFrame(frame)
 }

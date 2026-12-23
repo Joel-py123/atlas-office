@@ -14,7 +14,8 @@ async function openOffice(t, mode) {
   await mkdir(dist)
   const app = server({
     dist,
-    events: mode === 'events' ? events : undefined,
+    defaultLive: mode === 'live',
+    events: ['events', 'live'].includes(mode) ? events : undefined,
     run: mode === 'atlas' ? dir : undefined,
     screenshots: dir,
   })
@@ -43,6 +44,25 @@ test('demo still loads without private data and never reports a live connection'
   const data = await office()
   assert.equal(data.connected, false)
   assert.deepEqual(data.agents, [])
+  assert.deepEqual(await (await get('/api/mode')).json(), { live: false })
+  assert.deepEqual(await (await get('/api/review')).json(), [])
+})
+test('only explicitly saved review fields are available from the live launcher', async (t) => {
+  const { dir, get } = await openOffice(t, 'live')
+  const note = {
+    role: 'Quality',
+    question: 'Which view?',
+    answer: 'The lounge.',
+  }
+  await writeFile(
+    join(dir, 'review.json'),
+    JSON.stringify([
+      { ...note, private: true },
+      { ...note, role: 'other' },
+    ]),
+  )
+  assert.deepEqual(await (await get('/api/mode')).json(), { live: true })
+  assert.deepEqual(await (await get('/api/review')).json(), [note])
 })
 
 test('rejects foreign hosts, origins, cross-site requests, writes and private files', async (t) => {

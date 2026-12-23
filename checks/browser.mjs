@@ -81,6 +81,42 @@ try {
     await p.locator('.row').filter({ hasText: 'Unconfirmed' }).count(),
     32,
   )
+  let replacement = false
+  await p.route('**/api/office', (route) =>
+    route.fulfill({
+      json: {
+        source: 'T3',
+        connected: true,
+        updatedAt: new Date().toISOString(),
+        coverage: {
+          scope: 'active',
+          runningChildren: 25,
+          waitingChildren: 0,
+          recent: [],
+        },
+        agents: Array.from({ length: 32 }, (_, id) => ({
+          id,
+          project: 'Grove',
+          room: 'build',
+          task: 'Sample ' + id,
+          status: 'work',
+          occupant: replacement && id === 7 ? 'next' : String(id),
+        })),
+      },
+    }),
+  )
+  await click('#live')
+  await p.locator('#notice').filter({ hasText: '25 helpers' }).waitFor()
+  await click('#notice')
+  assert.equal(
+    await p.locator('.row').filter({ hasText: 'Working' }).count(),
+    32,
+  )
+  await click('[data-id="7"]')
+  await click('#follow')
+  replacement = true
+  await p.locator('h1').filter({ hasText: 'People' }).waitFor()
+  assert.equal(await p.locator('#follow').count(), 0)
   await p.setViewportSize({ width: 390, height: 844 })
   await click('#demo')
   await click('#roster')
@@ -90,7 +126,7 @@ try {
   assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
   console.log(
-    'Passed desktop, mobile, selection, comparison, role counts, transfer, unavailable feed and reduced motion.',
+    'Passed desktop, mobile, selection, comparison, role counts, transfer, full room, seat replacement, unavailable feed and reduced motion.',
   )
 } finally {
   await b?.close()

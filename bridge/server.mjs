@@ -162,6 +162,45 @@ export function server(options = {}) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
     const path = req.url.split('?')[0]
     try {
+      if (path === '/api/mode') {
+        return send(
+          200,
+          'application/json',
+          JSON.stringify({ live: options.defaultLive === true }),
+        )
+      }
+      if (path === '/api/review') {
+        if (!options.defaultLive || !options.events)
+          return send(200, 'application/json', '[]')
+        // Optional human-authored decisions. Never read conversation history.
+        const file = await localFile(
+          dirname(options.events),
+          'review.json',
+          16384,
+        ).catch(() => null)
+        const entries = file
+          ? JSON.parse(file.toString('utf8').replace(/^\uFEFF/, ''))
+          : []
+        const notes = Array.isArray(entries)
+          ? entries.slice(0, 8).flatMap((entry) => {
+              const { role, question, answer } = entry || {}
+              if (
+                !['Delivery', 'Quality'].includes(role) ||
+                typeof question !== 'string' ||
+                typeof answer !== 'string'
+              )
+                return []
+              return [
+                {
+                  role,
+                  question: question.slice(0, 160),
+                  answer: answer.slice(0, 480),
+                },
+              ]
+            })
+          : []
+        return send(200, 'application/json', JSON.stringify(notes))
+      }
       if (path === '/api/projects') {
         return send(
           200,
@@ -170,7 +209,7 @@ export function server(options = {}) {
         )
       }
       if (path === '/api/office') {
-        options.refresh?.()
+        await options.refresh?.()
         return send(
           200,
           'application/json',

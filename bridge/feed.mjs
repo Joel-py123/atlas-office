@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 const uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
 const thread = new RegExp(
   '^https://app\\.t3\\.codes/threads/' + uuid + '/' + uuid + '$',
@@ -49,6 +50,11 @@ function agent(row, updatedAt, connected) {
     source: ['vault', 'web'].includes(row.source) ? row.source : null,
     updatedAt: row.updatedAt === undefined ? updatedAt : iso(row.updatedAt),
   }
+  if (typeof row.assignmentId === 'string')
+    result.occupant = createHash('sha256')
+      .update(row.assignmentId)
+      .digest('hex')
+      .slice(0, 20)
   if (!connected) result.status = 'unknown'
   const fresh = (time) =>
     !['unknown', 'idle'].includes(result.status) &&
@@ -85,6 +91,37 @@ export function sanitize(data, screenshots = new Map()) {
     result.source += ' · stale'
   }
   const seats = new Map()
+  const c = data.coverage
+  if (
+    result.connected &&
+    result.source === 'T3' &&
+    ['mapped', 'active'].includes(c?.scope)
+  ) {
+    const count = (n) => (Number.isSafeInteger(n) && n > 0 ? n : 0)
+    const recent = []
+    if (Array.isArray(c.recent))
+      for (const item of c.recent.slice(0, 5)) {
+        const task = label(item?.task, 120)
+        if (
+          !task ||
+          !['completed', 'failed', 'interrupted', 'cancelled'].includes(
+            item.status,
+          )
+        )
+          continue
+        recent.push({
+          task,
+          status: item.status,
+          updatedAt: iso(item.updatedAt),
+        })
+      }
+    result.coverage = {
+      scope: c.scope,
+      runningChildren: count(c.runningChildren),
+      waitingChildren: count(c.waitingChildren),
+      recent,
+    }
+  }
   result.conflicts = []
   for (const row of agents) {
     const record = agent(row, result.updatedAt, result.connected)

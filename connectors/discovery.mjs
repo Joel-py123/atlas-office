@@ -1,0 +1,242 @@
+import { createHash } from 'node:crypto'
+import { activity, uuid } from './t3.mjs'
+
+// The CLI supplies the environment and verifies that the pinned project is
+// reachable. This transaction supplies current states, even between CLI checks.
+function readThreads(db) {
+  return db
+    .prepare(
+      `
+    SELECT t.thread_id, t.project_id, t.updated_at,
+           r.run_id, r.status, r.completed_at,
+           EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests q
+                  WHERE q.thread_id=t.thread_id AND q.status='pending') AS pending
+    FROM orchestration_v2_projection_threads t
+    LEFT JOIN orchestration_v2_projection_runs r ON r.thread_id=t.thread_id
+      AND r.ordinal=(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=t.thread_id)
+    WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+  `,
+    )
+    .all()
+}
+
+function getWorkers(db, since) {
+  return db
+    .prepare(
+      `
+    SELECT subagent_id,thread_id,run_id,origin,status,started_at,updated_at,completed_at,child_thread_id
+    FROM orchestration_v2_projection_subagents
+    WHERE origin IN ('provider_native','app_owned')
+    AND (completed_at IS NULL OR completed_at>=?)
+    ORDER BY updated_at DESC, started_at DESC, subagent_id
+  `,
+    )
+    .all(since)
+}
+
+function display(title, fallback) {
+  if (!title) return fallback
+  if (/^\/root\/[a-zA-Z0-9_-]+$/.test(title)) {
+    const role = title.slice(6).replace(/[_-]+/g, ' ')
+    title = role.charAt(0).toUpperCase() + role.slice(1)
+  }
+  if (
+    !/^[\p{L}\p{N}\p{M} .,()&'!?–-]+$/u.test(title) ||
+    /bearer|password|token|secret|api[-_ ]?key|authorization|sk-|eyJ[\w-]*\.|[a-z0-9_-]{36}/i.test(
+      title,
+    )
+  )
+    return fallback
+  return title.trim() || fallback
+}
+
+const active = (s) =>
+  ['running', 'preparing', 'starting', 'waiting', 'queued'].includes(s)
+const digest = (key) => createHash('sha256').update(key).digest('hex')
+const alias = (id) => digest(id).slice(0, 6)
+const terminal = (s) =>
+  ['completed', 'cancelled', 'failed', 'interrupted'].includes(s)
+
+// Keep active assignments stable even if a newer record appears before them.
+// Pins are reserved even when their thread is absent.
+function allocate(data, candidates, seats, previous) {
+  for (const agent of candidates) {
+    const id = previous.get(agent.assignmentId)
+    if (seats.delete(id)) agent.id = id
+  }
+  for (const agent of candidates) {
+    agent.id ??= seats.values().next().value
+    if (agent.id === undefined || data.agents.length >= 128) {
+      data.unmapped++
+      continue
+    }
+    seats.delete(agent.id)
+    data.agents.push(agent)
+  }
+}
+
+export function discover(data, config, db, previous, describe) {
+  const anchor = data.agents.find((a) => a.thread)
+  if (!anchor) throw Error('Missing local T3 environment')
+  const base = anchor.thread.slice(0, anchor.thread.lastIndexOf('/') + 1)
+  const now = Date.now(),
+    since = new Date(now - 15 * 60 * 1000).toISOString()
+  const pins = new Map(config.seats.map((s) => [s.threadId, s]))
+  const threads = new Map(readThreads(db).map((t) => [t.thread_id, t]))
+  const title =
+    config.includeTitles &&
+    db.prepare(
+      'SELECT substr(title,1,120) AS label FROM orchestration_v2_projection_threads WHERE thread_id=?',
+    )
+  function taskFor(thread, fallback) {
+    if (!title || !thread) return fallback
+    return display(title.get(thread.thread_id)?.label, fallback)
+  }
+  if (threads.get(anchor.assignmentId)?.project_id !== config.projectId)
+    throw Error('T3 session mismatch')
+
+  const records = getWorkers(db, since)
+  const childIds = new Set(records.map((s) => s.child_thread_id))
+  const parents = [],
+    workers = []
+  data.agents = []
+  data.unmapped = 0
+  const coverage = (data.coverage = {
+    scope: 'active',
+    runningChildren: 0,
+    waitingChildren: 0,
+    recent: [],
+  })
+
+  function context(t) {
+    const pin = pins.get(t.thread_id)
+    return {
+      room: pin?.room || 'build',
+      project:
+        pin?.project ||
+        config.projectAliases?.[t.project_id] ||
+        'Project ' + alias(t.project_id),
+      thread: uuid(t.thread_id) ? base + t.thread_id : undefined,
+    }
+  }
+
+  for (const row of threads.values()) {
+    const key = row.thread_id,
+      pin = pins.get(key)
+    if (childIds.has(key) || /^thread:(?:delegated-task|subagent):/.test(key))
+      continue
+    // A runtime request can remain pending after its owning run ended.
+    const live = !row.completed_at && active(row.status)
+    if (!pin && !live) continue
+    if (pin && row.project_id !== config.projectId)
+      throw Error('Mismatched pin')
+    const [status, detail] = activity({
+      status: row.completed_at && active(row.status) ? 'completed' : row.status,
+      waitingForInput: live && row.pending,
+      pendingBackgroundTasks: [],
+    })
+    const agent = {
+      ...context(row),
+      assignmentId: key,
+      runKey: row.run_id,
+      task: pin?.task || taskFor(row, 'T3 run ' + alias(key)),
+      source: null,
+      updatedAt: row.updated_at,
+      viaLead: false,
+      status,
+      detail: pin
+        ? detail
+        : detail + ' Build is the default room for unmapped threads.',
+    }
+    if (row.run_id) describe(agent, row.run_id)
+    if (pin) data.agents.push({ ...agent, id: pin.id })
+    else parents.push(agent)
+  }
+
+  const seen = new Set()
+  for (const row of records) {
+    const parent = threads.get(row.thread_id)
+    if (!parent) continue
+    const child = threads.get(row.child_thread_id)
+    const delegated = row.origin === 'app_owned'
+    const key = JSON.stringify([row.thread_id, row.run_id, row.subagent_id])
+    const assignmentId = (delegated ? 'delegate-' : 'native-') + digest(key)
+    const identity = row.child_thread_id || assignmentId
+    if (seen.has(identity)) continue
+    seen.add(identity)
+    const kind = delegated ? 'Delegated' : 'Native'
+    const task = taskFor(child, kind + ' worker ' + assignmentId.slice(-6))
+    // App-owned delegates have an independent run that can outlive the parent.
+    // Native children instead belong to the exact active parent run.
+    const ended = row.completed_at || terminal(row.status)
+    const current = delegated && child?.run_id ? child : row
+    if (ended || current.completed_at || terminal(current.status)) {
+      const status = ended ? row.status : current.status
+      const updatedAt =
+        row.completed_at || current.completed_at || row.updated_at
+      if (
+        terminal(status) &&
+        updatedAt >= since &&
+        Date.parse(updatedAt) <= now
+      )
+        coverage.recent.push({ task, status, updatedAt })
+      continue
+    }
+    if (!delegated || !child?.run_id) {
+      if (
+        parent.run_id !== row.run_id ||
+        parent.completed_at ||
+        !active(parent.status)
+      )
+        continue
+    }
+    if (!active(current.status) && !child?.pending) continue
+    const waiting =
+      !!child?.pending || ['queued', 'waiting'].includes(current.status)
+    const status = waiting ? 'waiting' : 'work'
+    coverage[waiting ? 'waitingChildren' : 'runningChildren']++
+    const direct = delegated && uuid(row.child_thread_id)
+    const worker = {
+      ...context(parent),
+      assignmentId,
+      task,
+      status,
+      source: null,
+      updatedAt:
+        child?.updated_at > row.updated_at ? child.updated_at : row.updated_at,
+      detail:
+        kind +
+        ' worker ' +
+        (waiting ? 'is waiting.' : 'is active.') +
+        ' Room inherited from the parent.',
+      viaLead: !direct,
+    }
+    if (direct) worker.thread = base + row.child_thread_id
+    if (delegated && child?.run_id) worker.runKey = child.run_id
+    describe(worker, worker.runKey || row.run_id, row)
+    workers.push(worker)
+  }
+  coverage.recent.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  coverage.recent = coverage.recent.slice(0, 5)
+  const free = new Set(Array.from({ length: 32 }, (_, i) => i))
+  for (const pin of config.seats) free.delete(pin.id)
+  // Only an exact role name can claim a free orchestrator seat.
+  const remaining = workers.filter((worker) => {
+    const id = ['Delivery orchestrator', 'Quality orchestrator'].indexOf(
+      worker.task,
+    )
+    if (!free.delete(id)) return true
+    data.agents.push({ ...worker, id })
+    return false
+  })
+  allocate(data, remaining, new Set([...free].filter((i) => i >= 7)), previous)
+  allocate(
+    data,
+    parents,
+    new Set([2, 3, 4, 5, 6, 0, 1].filter((i) => free.has(i))),
+    previous,
+  )
+  previous.clear()
+  for (const agent of data.agents) previous.set(agent.assignmentId, agent.id)
+  return data
+}
