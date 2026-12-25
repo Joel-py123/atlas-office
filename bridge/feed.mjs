@@ -32,6 +32,8 @@ function iso(value) {
   return new Date(value).toISOString()
 }
 
+const opaque = (value) =>
+  createHash('sha256').update(value).digest('hex').slice(0, 20)
 function agent(row, updatedAt, connected) {
   if (
     !seat(row?.id) ||
@@ -51,10 +53,17 @@ function agent(row, updatedAt, connected) {
     updatedAt: row.updatedAt === undefined ? updatedAt : iso(row.updatedAt),
   }
   if (typeof row.assignmentId === 'string')
-    result.occupant = createHash('sha256')
-      .update(row.assignmentId)
-      .digest('hex')
-      .slice(0, 20)
+    result.occupant = opaque(row.assignmentId)
+  if (
+    [
+      'Run lead',
+      'Supervisor',
+      'Worker',
+      'Delivery orchestrator',
+      'Quality orchestrator',
+    ].includes(row.sourceRole)
+  )
+    result.sourceRole = row.sourceRole
   if (!connected) result.status = 'unknown'
   const fresh = (time) =>
     !['unknown', 'idle'].includes(result.status) &&
@@ -148,6 +157,9 @@ export function sanitize(data, screenshots = new Map()) {
       }
     result.coverage = {
       scope: c.scope,
+      ...(count(c.unavailableRuns)
+        ? { unavailableRuns: count(c.unavailableRuns) }
+        : {}),
       ...(c.scope === 'swarm' ? { activeRuns: count(c.activeRuns) } : {}),
       runningChildren: count(c.runningChildren),
       waitingChildren: count(c.waitingChildren),
@@ -196,6 +208,77 @@ export function sanitize(data, screenshots = new Map()) {
         updatedAt: result.updatedAt,
       })
     }
+  }
+  if (result.coverage?.scope === 'swarm' && Array.isArray(data.offices)) {
+    if (data.offices.length > 256) throw Error('Too many offices')
+    const seen = new Set()
+    result.offices = data.offices.map((o) => {
+      if (
+        typeof o?.id !== 'string' ||
+        !/^(?:atlas|t3)-[\w:%.+-]{1,512}$/.test(o.id) ||
+        seen.has(o.id) ||
+        !['queued', 'pending', 'running'].includes(o.state)
+      )
+        throw Error('Invalid office')
+      seen.add(o.id)
+      const id = opaque(o.id)
+      // Resolve conflicts, evidence and links only among peers in this run.
+      const floor = sanitize(
+        {
+          source,
+          connected,
+          updatedAt,
+          unmapped: o.unmapped,
+          agents: o.state === 'queued' ? [] : o.agents,
+        },
+        screenshots,
+      )
+      const extra = o.state === 'queued' ? [] : (o.outside ?? [])
+      if (!Array.isArray(extra) || extra.length > 512)
+        throw Error('Invalid overflow')
+      const outside = extra.map((row) => {
+        const record = agent({ ...row, id: 0 }, updatedAt, connected)
+        if (!record?.occupant) throw Error('Missing assignment')
+        const {
+          occupant,
+          sourceRole,
+          task,
+          status,
+          detail,
+          updatedAt: at,
+        } = record
+        return { occupant, sourceRole, task, status, detail, updatedAt: at }
+      })
+      const records = [...floor.agents, ...outside]
+      const byId = new Map(
+        records.filter((a) => a.occupant).map((a) => [a.occupant, a]),
+      )
+      for (const row of [...(o.state === 'queued' ? [] : o.agents), ...extra]) {
+        if (
+          typeof row.parentAssignmentId !== 'string' ||
+          typeof row.assignmentId !== 'string'
+        )
+          continue
+        const child = byId.get(opaque(row.assignmentId)),
+          parent = byId.get(opaque(row.parentAssignmentId))
+        if (child && parent && child !== parent) child.parent = parent.occupant
+      }
+      return {
+        id,
+        name: label(o.name, 48) || 'Office ' + id.slice(0, 5),
+        provider: o.id.startsWith('atlas-') ? 'Atlas' : 'T3',
+        outside,
+        state:
+          o.state === 'queued'
+            ? 'queued'
+            : records.some((a) => a.status === 'work')
+              ? 'running'
+              : 'pending',
+        agents: floor.agents,
+        unmapped: floor.unmapped,
+        conflicts: floor.conflicts,
+      }
+    })
   }
   return result
 }

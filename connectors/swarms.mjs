@@ -5,15 +5,9 @@ import { legacy } from '../bridge/legacy.mjs'
 
 // Each enabled workflow must have a matching open receipt in the private
 // results folder. Never enumerate other folders or infer work from file names.
-function readReceipt(root, id, includeReports, sequential) {
+function readReceipt(root, id, includeReports, sequential, project) {
   const folder = join(root, id)
-  if (
-    !/^[a-f0-9]{32}$/.test(id) ||
-    !existsSync(folder) ||
-    relative(root, realpathSync(folder)) !== id
-  )
-    return
-  const project = 'Atlas ' + id.slice(0, 6)
+  if (!existsSync(folder) || relative(root, realpathSync(folder)) !== id) return
   if (sequential) return legacy(folder, project)
   const file = join(folder, 'calls.jsonl')
   if (
@@ -31,7 +25,8 @@ function readReceipt(root, id, includeReports, sequential) {
   if (
     !view.agents.some(
       (a) =>
-        a.task !== 'Delivery plan · plan' && !a.task.startsWith('Triage · '),
+        !a.task.startsWith('Delivery plan · ') &&
+        !a.task.startsWith('Triage · '),
     )
   )
     return
@@ -42,8 +37,43 @@ function readReceipt(root, id, includeReports, sequential) {
 function roleGroup(id) {
   return id < 2 ? 0 : id < 7 ? 1 : 2
 }
+
+// T3 registers a running workflow before acquiring both pools. An absent
+// receipt alone cannot establish that the job is in a queue.
+function queueReader(db) {
+  const columns = new Set(
+    db
+      .prepare('pragma table_info(workflow_steps)')
+      .all()
+      .map((row) => row.name),
+  )
+  if (
+    !['run_id', 'name', 'kind', 'status', 'started_at', 'ended_at'].every(
+      (key) => columns.has(key),
+    )
+  )
+    return
+  return db.prepare(`
+    SELECT 1 FROM workflow_steps
+    WHERE run_id=? AND kind='queue' AND name IN ('@pool:atlas-jobs',?)
+      AND status IN ('running','waiting','queued','pending')
+      AND started_at<=? AND ended_at IS NULL
+    LIMIT 1
+  `)
+}
+
+function localAgents(agents, officeId) {
+  const seats = new Set(agents.map((a) => a.id))
+  return agents.map((a) => {
+    const record = { ...a, assignmentId: officeId + '-' + a.assignmentId }
+    if (!seats.has(a.reportsTo)) delete record.reportsTo
+    return record
+  })
+}
+
 export function attachAtlas(data, config, db) {
   if (!config.atlasResults && !config.legacyResults) return
+  data.offices ??= []
   const runs = db
     .prepare(
       "SELECT run_id,workflow FROM workflow_runs WHERE workflow IN ('atlas-parallel','atlas-swarm') AND status='running' AND ended_at IS NULL ORDER BY started_at,run_id",
@@ -51,11 +81,26 @@ export function attachAtlas(data, config, db) {
     .all()
   const free = new Set(Array.from({ length: 32 }, (_, i) => i))
   const teams = []
+  const queue = runs.length && queueReader(db)
+  const now = new Date().toISOString()
   for (const a of data.agents) free.delete(a.id)
   for (const { run_id: id, workflow } of runs) {
     const sequential = workflow === 'atlas-swarm'
     const folder = sequential ? config.legacyResults : config.atlasResults
-    if (!folder) continue
+    if (!folder || typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id))
+      continue
+    const name = config.officeNames?.[id] || 'Atlas ' + id.slice(0, 6)
+    const officeId = 'atlas-' + id
+    if (queue?.get(id, '@pool:' + workflow, now)) {
+      data.offices.push({
+        id: officeId,
+        name,
+        state: 'queued',
+        agents: [],
+        unmapped: 0,
+      })
+      continue
+    }
     let view
     try {
       view = readReceipt(
@@ -63,17 +108,28 @@ export function attachAtlas(data, config, db) {
         id,
         config.includeReports === true,
         sequential,
+        name,
       )
     } catch {
       data.unmapped++
+    }
+    if (!view || (!view.agents.length && !view.unmapped)) {
+      data.coverage.unavailableRuns = (data.coverage.unavailableRuns || 0) + 1
       continue
     }
-    if (!view || (!view.agents.length && !view.unmapped)) continue
     data.coverage.activeRuns++
     data.unmapped += view.unmapped
-    // Allocate each run independently. A missing sender must never link to
-    // a different run just because it has the same local seat number.
-    teams.push({ id, agents: view.agents, remap: new Map() })
+    // Keep source roles in their own office. Only the compatibility roster
+    // below shares a single floor and may need to move or omit seats.
+    const agents = localAgents(view.agents, officeId)
+    data.offices.push({
+      id: officeId,
+      name,
+      state: agents.some((a) => a.status === 'work') ? 'running' : 'pending',
+      agents,
+      unmapped: view.unmapped,
+    })
+    teams.push({ agents, remap: new Map() })
   }
   // Give active calls from every team priority over old report endpoints.
   for (const current of [true, false]) {
@@ -95,13 +151,12 @@ export function attachAtlas(data, config, db) {
       }
     }
   }
-  for (const { id, agents, remap } of teams) {
+  for (const { agents, remap } of teams) {
     for (const a of agents) {
       if (!remap.has(a.id)) continue
       const record = {
         ...a,
         id: remap.get(a.id),
-        assignmentId: 'atlas-' + id + '-' + a.assignmentId,
       }
       for (const key of ['assignedBy', 'to', 'reportsTo']) {
         if (remap.has(a[key])) record[key] = remap.get(a[key])

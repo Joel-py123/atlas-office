@@ -21,7 +21,7 @@ try {
   })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto('http://127.0.0.1:' + app.address().port)
+  await page.goto('http://127.0.0.1:' + app.address().port + '/#demo')
   await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
   const graphics = await page.evaluate(() => {
     const gl = document.querySelector('#canvas').getContext('webgl2')

@@ -51,7 +51,7 @@ function offline(source) {
   }
 }
 
-async function preview(directory, name, agent, requestPath) {
+async function preview(directory, name, agent, requestPath, officeId) {
   if (
     typeof name !== 'string' ||
     !/^[a-z0-9][a-z0-9_-]{0,95}\.png$/i.test(name) ||
@@ -76,7 +76,15 @@ async function preview(directory, name, agent, requestPath) {
       return
     const key = createHash('sha256')
       .update(
-        [name, info.mtimeMs, info.size, agent.project, agent.task].join(':'),
+        JSON.stringify([
+          name,
+          info.mtimeMs,
+          info.size,
+          agent.project,
+          agent.task,
+          agent.occupant,
+          officeId,
+        ]),
       )
       .digest('hex')
     agent.screenshot = '/api/screenshot/' + agent.id + '/' + key
@@ -101,22 +109,37 @@ async function snapshot({ events, screenshots, run, project }, requestPath) {
       return sanitize(atlas(log.toString('utf8'), project, closed))
     }
     if (events) {
-      const raw = await localFile(dirname(events), basename(events), 1 << 20)
+      const raw = await localFile(dirname(events), basename(events), 8 << 20)
       const input = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''))
       attach(input, screenshots)
+      if (input.coverage?.scope === 'swarm' && Array.isArray(input.offices)) {
+        for (const office of input.offices) {
+          if (office.state !== 'queued')
+            attach(
+              {
+                id: office.id,
+                connected: input.connected,
+                agents: office.agents,
+              },
+              screenshots,
+            )
+        }
+      }
       const filenames = new Map()
       const data = sanitize(input, filenames)
       if (data.connected && screenshots) {
-        for (const agent of data.agents) {
-          const name = filenames.get(agent)
-          const image = await preview(
-            screenshots,
-            name,
-            agent,
-            requestPath,
-          ).catch(() => undefined)
-          if (image) return image
-        }
+        for (const floor of [data, ...(data.offices || [])])
+          for (const agent of floor.agents) {
+            const name = filenames.get(agent)
+            const image = await preview(
+              screenshots,
+              name,
+              agent,
+              requestPath,
+              floor.id,
+            ).catch(() => undefined)
+            if (image) return image
+          }
       }
       return data
     }

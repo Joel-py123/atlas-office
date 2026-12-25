@@ -42,6 +42,7 @@ function validate({
   includeReports = false,
   includeTitles = false,
   projectAliases = {},
+  officeNames = {},
 }) {
   if (
     typeof discoverActive !== 'boolean' ||
@@ -58,6 +59,12 @@ function validate({
     (legacyResults !== undefined &&
       (typeof legacyResults !== 'string' || !isAbsolute(legacyResults))) ||
     typeof includeTitles !== 'boolean' ||
+    !officeNames ||
+    typeof officeNames !== 'object' ||
+    Array.isArray(officeNames) ||
+    Object.entries(officeNames).some(
+      ([id, name]) => !/^[\w:%.+-]{1,512}$/.test(id) || !label(name, 48),
+    ) ||
     !projectAliases ||
     typeof projectAliases !== 'object' ||
     Array.isArray(projectAliases) ||

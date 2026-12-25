@@ -44,6 +44,8 @@ function describe(call) {
   if (['ACCEPT', 'RETURN'].includes(vote)) lines.push('Vote ' + vote + '.')
   if (call.response?.needSkill) lines.push('Requested a skill.')
   const reports = call.packet?.incoming
+  if (call.end && !call.failed && call.response)
+    lines.push('Response recorded.')
   if (Array.isArray(reports)) {
     const from = reports.map((r) => r?.from).filter((role) => roles.has(role))
     if (from.length)

@@ -81,10 +81,10 @@ export function roster(list = [], live = false) {
           : a.room,
       project: status === 'idle' ? '' : a.project || '',
       task: reserved
-        ? 'Standing by for another office'
+        ? 'On standby at Headquarters'
         : a.task || (status === 'idle' ? 'Available' : 'No recent assignment'),
       detail: reserved
-        ? 'Cross-project coordination is on hold in this office. Astra and Opus are the two portfolio managers. Finn and Alma are the office orchestrators.'
+        ? 'Cross-project coordination is on standby. Astra and Opus are reserved portfolio roles. Opening an office does not start a manager.'
         : a.detail || '',
     }
   })

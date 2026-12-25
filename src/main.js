@@ -1,10 +1,18 @@
 import './style.css'
+import {
+  campusView,
+  demoOffices,
+  officeFeed,
+  title as officeTitle,
+  activity,
+} from './campus'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { bindSwipe } from './swipe'
 import { exchanges, exchangeLayer } from './exchanges'
 import {
   Users,
+  Building2,
   ArrowLeft,
   House,
   Minus,
@@ -37,6 +45,7 @@ import {
 } from './data'
 import { makeWorld } from './world'
 const icons = {
+  Building2,
   Users,
   ArrowLeft,
   House,
@@ -113,6 +122,63 @@ const small = () => innerWidth <= 850
 let pairs = [],
   selectedPair
 const layer = exchangeLayer(stage, openPair)
+const campus = $('#campus')
+const campusButton = $('#campus-button')
+const paintCampus = campusView(campus, enterOffice)
+let feed,
+  currentOffice,
+  officeId,
+  campusEnabled = false
+function showCampus(returnTo) {
+  if (!campusEnabled) return
+  if (touring) tourStop()
+  history = []
+  setView(null, false)
+  flight = null
+  campus.hidden = false
+  document.body.classList.add('on-campus')
+  paintCampus(
+    live ? feed?.offices || [] : demoOffices(step),
+    live,
+    feed?.connected,
+    returnTo,
+    feed?.coverage?.unavailableRuns,
+  )
+}
+function hideCampus() {
+  campus.hidden = true
+  document.body.classList.remove('on-campus')
+}
+function demoPeople() {
+  currentOffice = demoOffices(step).find((o) => o.id === officeId)
+  return currentOffice?.agents || demo(step)
+}
+function enterOffice(id) {
+  if (
+    live &&
+    id !== 'hq' &&
+    !feed?.offices?.some((o) => o.id === id && o.state !== 'queued')
+  ) {
+    showCampus('hq')
+    return
+  }
+  officeId = id
+  hideCampus()
+  history = []
+  setView(null, false)
+  $('#tour').hidden = live || id !== 'hq'
+  if (live) applyFeed(feed, true)
+  else setData(demoPeople(), true)
+  campusButton.focus({ preventScroll: true })
+}
+function campusControls() {
+  campusButton.hidden = !campusEnabled
+  const count = live ? feed?.offices?.length : 3
+  campusButton.querySelector('span').textContent = count
+    ? 'Campus · ' + count
+    : 'Campus'
+}
+campusButton.onclick = () => showCampus(officeId || 'hq')
 function openPair(key) {
   const pair = pairs.find((p) => p.key === key)
   if (!pair) return
@@ -180,10 +246,18 @@ function relations(a) {
   const team = agents.filter((b) => b.reportsTo === a.id)
   const related = pairs.filter((p) => p.from === a.id || p.to === a.id)
   return (
+    (a.parent && !parent
+      ? '<p>Assigned by record ' +
+        escape(a.parent.slice(0, 7)) +
+        ' · Off floor</p>'
+      : '') +
     (parent
       ? '<h2>Assigned by</h2>' +
         row(parent) +
-        (rank(parent.id) === 'chief' && rank(a.id) === 'worker'
+        ((parent.sourceRole
+          ? parent.sourceRole.endsWith('orchestrator')
+          : rank(parent.id) === 'chief') &&
+        (a.sourceRole ? a.sourceRole === 'Worker' : rank(a.id) === 'worker')
           ? '<p>Direct assignment · no supervisor recorded.</p>'
           : '')
       : '') +
@@ -317,6 +391,8 @@ function setView(id, save = true) {
   )
 }
 function back() {
+  if (campusEnabled && !touring && focus === null)
+    return showCampus(officeId || 'hq')
   if (touring) tourStop()
   const item = history.pop()
   if (!item) {
@@ -358,18 +434,57 @@ function row(a) {
     displayStatus[a.status] +
     '</b><small>' +
     escape(
-      [a.project, role(a.id).split(' · ')[0]].filter(Boolean).join(' · '),
+      [a.project, a.sourceRole || role(a.id).split(' · ')[0]]
+        .filter(Boolean)
+        .join(' · '),
     ) +
     ' · ' +
     escape(a.task) +
     '</small></span></button>'
   )
 }
+function extraAssignments() {
+  const outside = currentOffice?.outside
+  if (!outside?.length) return ''
+  return (
+    '<details id="outside"><summary>Off floor · ' +
+    outside.length +
+    '</summary>' +
+    outside
+      .map((a) => {
+        const parent = agents.find((p) => p.occupant && p.occupant === a.parent)
+        return (
+          '<div class="card"><b>' +
+          escape(a.sourceRole || 'Assignment') +
+          ' · ' +
+          displayStatus[a.status] +
+          '</b><p>' +
+          escape(a.task) +
+          '</p>' +
+          escape(a.detail) +
+          '<small>Record ' +
+          escape(a.occupant.slice(0, 7)) +
+          ' · ' +
+          new Date(a.updatedAt).toLocaleTimeString() +
+          '</small>' +
+          (a.parent
+            ? '<p>Assigned by ' +
+              escape(parent?.name || 'record ' + a.parent.slice(0, 7)) +
+              '</p>'
+            : '') +
+          '</div>'
+        )
+      })
+      .join('') +
+    '</details>'
+  )
+}
 function activityDetails() {
   const c = snap?.coverage
   const recent = c?.recent || []
-  const scope =
-    c?.scope === 'swarm'
+  const scope = currentOffice
+    ? officeTitle(currentOffice) + ' · ' + currentOffice.provider
+    : c?.scope === 'swarm'
       ? 'Atlas swarms and enrolled T3 runs only'
       : c?.scope === 'active'
         ? 'Active T3 projects on this PC'
@@ -393,7 +508,8 @@ function activityDetails() {
         c.waitingChildren +
         ' waiting</p>'
       : '') +
-    (snap?.unmapped
+    extraAssignments() +
+    (snap?.unmapped && !currentOffice?.outside?.length
       ? '<p>' + snap.unmapped + ' assignments outside this view.</p>'
       : '') +
     (recent.length
@@ -428,7 +544,7 @@ function activityDetails() {
           .join('') +
         '</details>'
       : '') +
-    '<small>Office names and roles are seat labels. Unconfirmed seats have no current status.</small></div>'
+    '<small>Names and uniforms identify seats. Open a person for their recorded task. Unconfirmed seats have no current status.</small></div>'
   )
 }
 function groups(group) {
@@ -540,7 +656,7 @@ function drawPanel() {
       input.oninput = () =>
         panel.querySelectorAll('.row').forEach((el) => {
           const a = agents[el.dataset.id]
-          el.hidden = !(el.textContent + ' ' + role(a.id))
+          el.hidden = !(el.textContent + ' ' + (a.sourceRole || role(a.id)))
             .toLowerCase()
             .includes(input.value.toLowerCase())
         })
@@ -556,8 +672,8 @@ function drawPanel() {
     panel.insertAdjacentHTML(
       'beforeend',
       '<p>' +
-        (live ? 'Office role · ' : '') +
-        role(a.id) +
+        (a.sourceRole ? 'Recorded role · ' : live ? 'Office seat · ' : '') +
+        escape(a.sourceRole || role(a.id)) +
         ' · ' +
         displayStatus[a.status] +
         '</p><div class="card">' +
@@ -574,6 +690,15 @@ function drawPanel() {
         '</h2><p>' +
         escape(a.detail) +
         '</p></div>' +
+        (live && currentOffice && a.occupant
+          ? '<p class="receipt">' +
+            escape(officeTitle(currentOffice)) +
+            ' · ' +
+            currentOffice.provider +
+            ' record ' +
+            escape(a.occupant.slice(0, 7)) +
+            '</p>'
+          : '') +
         (a.updatedAt
           ? '<small>Updated ' +
             new Date(a.updatedAt).toLocaleString() +
@@ -600,7 +725,7 @@ function drawPanel() {
             escape(a.screenshot) +
             '"></a>'
           : '') +
-        (!live && a.id === 12
+        (!live && a.id === 12 && a.status === 'work'
           ? '<h2>Booking screen · demo</h2><p>Selection enabled</p><a target="_blank" rel="noopener" href="/orbit-selected.png"><img alt="Selected date" src="/orbit-selected.png"></a><details><summary>Compare earlier version</summary><a target="_blank" rel="noopener" href="/orbit-draft.png"><img alt="Earlier date picker" src="/orbit-draft.png"></a></details>'
           : '') +
         (a.viaLead
@@ -624,6 +749,32 @@ function drawPanel() {
       drawPanel()
     }
   }
+  if (
+    (live && campusEnabled && !currentOffice && focus === 'people') ||
+    (campusEnabled && [32, 33].includes(focus))
+  ) {
+    const offices = live ? feed?.offices || [] : demoOffices(step)
+    const overview = document.createElement('section')
+    const title = document.createElement('h2')
+    title.textContent = feed?.coverage?.unavailableRuns
+      ? 'Activity incomplete · Awaiting team evidence'
+      : offices.length
+        ? 'Offices'
+        : feed?.connected
+          ? 'No confirmed swarms'
+          : 'Activity unconfirmed'
+    overview.append(title)
+    for (const o of offices) {
+      const b = document.createElement('button')
+      b.className = 'assignment'
+      b.disabled = o.state === 'queued'
+      b.textContent = officeTitle(o) + ' · ' + activity(o)
+      b.onclick = () => enterOffice(o.id)
+      overview.append(b)
+    }
+    if (focus === 'people') panel.querySelector('.top').after(overview)
+    else panel.append(overview)
+  }
   panel
     .querySelectorAll('[data-pair]')
     .forEach((el) => (el.onclick = () => openPair(el.dataset.pair)))
@@ -639,16 +790,24 @@ function updateProjects() {
   dirty = true
   const bar = $('#projectbar')
   bar.replaceChildren()
-  for (const p of new Set(agents.map((a) => a.project).filter(Boolean))) {
+  if (currentOffice || (live && campusEnabled)) {
     const b = document.createElement('button')
-    b.innerHTML = dot(p) + escape(p)
-    b.setAttribute('aria-pressed', String(filter === p))
+    b.className = 'address'
+    b.textContent = currentOffice ? officeTitle(currentOffice) : 'Headquarters'
+    b.title = 'Back to campus'
+    b.onclick = campusButton.onclick
     bar.append(b)
-    b.onclick = () => {
-      filter = filter === p ? '' : p
-      updateProjects()
+  } else
+    for (const p of new Set(agents.map((a) => a.project).filter(Boolean))) {
+      const b = document.createElement('button')
+      b.innerHTML = dot(p) + escape(p)
+      b.setAttribute('aria-pressed', String(filter === p))
+      bar.append(b)
+      b.onclick = () => {
+        filter = filter === p ? '' : p
+        updateProjects()
+      }
     }
-  }
   for (const p of world.people) p.highlight = !filter || p.a.project === filter
 }
 function setData(data, instant = false) {
@@ -696,7 +855,7 @@ function advance() {
   }
   step = (step + 1) % 5
   changeAt = t + 12
-  setData(demo(step))
+  setData(demoPeople())
 }
 function showTour() {
   step = Math.min(tourIndex, 4)
@@ -730,6 +889,46 @@ async function refresh() {
   refreshTimer = setTimeout(refresh, 2000)
   if (data.connected && Date.parse(data.updatedAt) > 0)
     lastContact = Date.parse(data.updatedAt)
+  const hadCampus = campusEnabled
+  const lostContact = feed?.connected && !data.connected
+  feed = data
+  campusEnabled = Array.isArray(data.offices) || (!data.connected && hadCampus)
+  campusControls()
+  if (campusEnabled) {
+    if (
+      !hadCampus ||
+      !campus.hidden ||
+      (officeId !== 'hq' &&
+        !data.offices?.some(
+          (o) => o.id === officeId && o.state !== 'queued',
+        )) ||
+      lostContact
+    ) {
+      if (campus.hidden) showCampus('hq')
+      else
+        paintCampus(
+          data.offices || [],
+          true,
+          data.connected,
+          undefined,
+          data.coverage?.unavailableRuns,
+        )
+      lastScene = ''
+      return
+    }
+  } else if (hadCampus) {
+    hideCampus()
+    officeId = undefined
+    setView(null, false)
+    history = []
+  }
+  applyFeed(data)
+}
+function applyFeed(data, force = false) {
+  currentOffice = data.offices?.find((o) => o.id === officeId)
+  if (currentOffice) data = officeFeed(data, currentOffice)
+  else if (campusEnabled)
+    data = { ...data, agents: [], conflicts: [], unmapped: 0 }
   const seen = lastContact || Date.parse(data.updatedAt)
   const active = data.agents.filter((a) => a.status === 'work').length
   const waiting = data.agents.filter((a) => a.status === 'waiting').length
@@ -738,25 +937,40 @@ async function refresh() {
     data.source === 'T3' && !['active', 'swarm'].includes(data.coverage?.scope)
       ? ' · Selected only'
       : ''
-  const summary = data.connected
-    ? data.coverage?.scope === 'swarm' && !data.coverage.activeRuns
-      ? data.unmapped
-        ? 'T3 · Swarm data incomplete'
-        : 'T3 · No confirmed swarm'
-      : (data.coverage?.scope === 'swarm' ? 'T3 · Swarm' : data.source) +
-        ' · ' +
-        (active ? active + ' working' : 'No confirmed work') +
-        (data.coverage
-          ? (data.coverage.runningChildren && !data.unmapped
-              ? ' incl. '
-              : ' · ') +
-            data.coverage.runningChildren +
-            (data.coverage.runningChildren === 1 ? ' helper' : ' helpers')
-          : '') +
-        (waiting ? ' · ' + waiting + ' waiting' : '') +
-        scope +
-        (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
-    : data.source + ' · Activity unconfirmed'
+  const summary =
+    campusEnabled && !data.connected
+      ? 'Feed offline · Activity unconfirmed'
+      : campusEnabled && !currentOffice && feed.coverage?.unavailableRuns
+        ? 'Activity incomplete · Awaiting team evidence'
+        : currentOffice
+          ? activity(currentOffice)
+          : campusEnabled
+            ? feed.offices?.length
+              ? 'Headquarters · ' + feed.offices.length + ' offices'
+              : 'No confirmed swarms'
+            : data.connected
+              ? data.coverage?.scope === 'swarm' && !data.coverage.activeRuns
+                ? data.unmapped
+                  ? 'T3 · Swarm data incomplete'
+                  : 'T3 · No confirmed swarm'
+                : (data.coverage?.scope === 'swarm'
+                    ? 'T3 · Swarm'
+                    : data.source) +
+                  ' · ' +
+                  (active ? active + ' working' : 'No confirmed work') +
+                  (data.coverage
+                    ? (data.coverage.runningChildren && !data.unmapped
+                        ? ' incl. '
+                        : ' · ') +
+                      data.coverage.runningChildren +
+                      (data.coverage.runningChildren === 1
+                        ? ' helper'
+                        : ' helpers')
+                    : '') +
+                  (waiting ? ' · ' + waiting + ' waiting' : '') +
+                  scope +
+                  (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
+              : data.source + ' · Activity unconfirmed'
   if (notice.textContent !== summary) notice.textContent = summary
   notice.classList.toggle('connected', data.connected)
   notice.title =
@@ -767,8 +981,15 @@ async function refresh() {
   if (clock && lastContact)
     clock.textContent =
       ' · Last seen ' + new Date(lastContact).toLocaleTimeString()
-  const signature = JSON.stringify({ ...data, updatedAt: undefined })
-  if (signature === lastScene) return
+  const portfolio =
+    currentOffice && [32, 33].includes(focus)
+      ? [
+          feed.coverage?.unavailableRuns,
+          ...feed.offices.map((o) => [o.id, officeTitle(o), activity(o)]),
+        ]
+      : undefined
+  const signature = JSON.stringify({ ...data, updatedAt: undefined, portfolio })
+  if (!force && signature === lastScene) return
   lastScene = signature
   const initial = !snap?.connected
   snap = data
@@ -781,12 +1002,17 @@ async function refresh() {
     setView('people', false)
     move(vec(0, 0, 0), homeDir, 1)
   }
-  setData(next, initial || !data.connected)
+  setData(next, force || initial || !data.connected)
 }
 function mode(on) {
   tourStop()
-  $('#tour').hidden = on
+  hideCampus()
+  officeId = 'hq'
+  feed = currentOffice = undefined
+  campusEnabled = !on
   live = on
+  campusControls()
+  $('#tour').hidden = on
   lastScene = ''
   const notice = $('#notice')
   notice.className = on ? 'live' : ''
@@ -919,6 +1145,7 @@ function labelFrame() {
 }
 function frame(now) {
   requestAnimationFrame(frame)
+  if (!campus.hidden) return
   if (paused && !dirty && !flight) return
   dirty = false
   const dt = Math.min(0.25, (now - last) / 1000)
@@ -1015,8 +1242,9 @@ function bind() {
     mode(true)
   }
   $('#demo').onclick = () => {
-    window.history.replaceState(null, '', '#demo')
+    window.history.replaceState(null, '', '#campus')
     mode(false)
+    showCampus()
   }
   $('#back').onclick = back
   $('#home').onclick = () => {
@@ -1045,6 +1273,7 @@ function bind() {
         115,
       )
   window.onkeydown = (e) => {
+    if (!campus.hidden) return
     if (e.key === 'Escape') back()
     if (e.target.tagName === 'INPUT') return
     if (e.key === 'h') setView(null)
@@ -1121,6 +1350,7 @@ async function boot() {
   pauseUI()
   resize()
   mode(startLive)
+  if (!startLive && location.hash !== '#demo') showCampus()
   $('#loading').hidden = true
   requestAnimationFrame(frame)
 }

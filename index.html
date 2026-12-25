@@ -16,6 +16,7 @@
       <div id="labels"></div>
       <div id="loading" role="status">Opening the office…</div>
     </main>
+    <section id="campus" aria-label="Office campus" hidden></section>
     <header>
       <div class="brand">
         <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
@@ -24,7 +25,17 @@
         >Atlas Office
       </div>
       <nav><button id="demo">Demo</button><button id="live">Live</button></nav>
-      <button id="roster"><i data-i="Users"></i>People</button>
+      <div class="office-actions">
+        <button
+          id="campus-button"
+          aria-label="Back to campus"
+          title="Back to campus"
+          hidden
+        >
+          <i data-i="Building2"></i><span>Campus</span>
+        </button>
+        <button id="roster"><i data-i="Users"></i>People</button>
+      </div>
     </header>
     <button id="notice" aria-live="polite" disabled></button>
     <div id="dock">

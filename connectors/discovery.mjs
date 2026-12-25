@@ -76,6 +76,167 @@ function allocate(data, candidates, seats, previous) {
   }
 }
 
+const chiefs = ['Delivery orchestrator', 'Quality orchestrator']
+function arrange(data, parents, workers, hasChildren, previous, pins) {
+  const free = new Set(Array.from({ length: 32 }, (_, i) => i))
+  for (const pin of pins) free.delete(pin.id)
+  // Only an exact role name can claim a free orchestrator seat.
+  const remaining = workers.filter((worker) => {
+    const id = chiefs.indexOf(worker.task)
+    if (id === -1) return true
+    if (!free.delete(id)) {
+      // A pinned Viking never turns a second orchestrator into a worker.
+      data.unmapped++
+      return false
+    }
+    worker.id = id
+    data.agents.push(worker)
+    return false
+  })
+  const supervisors = remaining.filter((a) => hasChildren.has(a))
+  const leaf = remaining.filter((a) => !hasChildren.has(a))
+  allocate(data, leaf, new Set([...free].filter((i) => i >= 7)), previous)
+  allocate(
+    data,
+    [...supervisors, ...parents],
+    new Set([2, 3, 4, 5, 6].filter((i) => free.has(i))),
+    previous,
+  )
+}
+
+function assign(owners, seated) {
+  for (const [worker, owner] of owners) {
+    const source = seated.get(owner)
+    if (source?.id != null && source.id !== worker.id)
+      worker.assignedBy = source.id
+  }
+}
+
+// In a run-specific office the seat is only a location. Preserve every
+// continuing assignment before finding room for new roles.
+function seatOffice(office, parent, workers, leads, prior) {
+  const free = new Set(Array.from({ length: 32 }, (_, i) => i))
+  const arrivals = []
+  for (const agent of [parent, ...workers]) {
+    agent.sourceRole = chiefs.includes(agent.task)
+      ? agent.task
+      : agent === parent
+        ? 'Run lead'
+        : leads.has(agent)
+          ? 'Supervisor'
+          : 'Worker'
+    if (agent !== parent && leads.has(agent))
+      agent.detail = 'Supervising assigned work. ' + agent.detail
+    const id = agent.id ?? prior.get(agent.assignmentId)
+    if (free.delete(id)) {
+      agent.id = id
+      office.agents.push(agent)
+    } else arrivals.push(agent)
+  }
+  const priority = (a) =>
+    a === parent
+      ? 0
+      : chiefs.includes(a.sourceRole)
+        ? 1
+        : a.sourceRole === 'Supervisor'
+          ? 2
+          : 3
+  arrivals.sort((a, b) => priority(a) - priority(b))
+  for (const agent of arrivals) {
+    const chief = chiefs.indexOf(agent.sourceRole)
+    const available = [...free]
+    const lead = available.find((i) => i >= 2 && i < 7)
+    const worker = available.find((i) => i >= 7)
+    const id = free.has(chief)
+      ? chief
+      : agent.sourceRole === 'Worker'
+        ? (worker ?? lead ?? available[0])
+        : (lead ?? available[0])
+    if (id !== undefined) {
+      free.delete(id)
+      agent.id = id
+      office.agents.push(agent)
+    } else {
+      office.outside.push({
+        task: agent.task,
+        detail: agent.detail,
+        status: agent.status,
+        updatedAt: agent.updatedAt,
+        assignmentId: agent.assignmentId,
+        sourceRole: agent.sourceRole,
+        project: agent.project,
+        room: agent.room,
+        parentAssignmentId: agent.parentAssignmentId,
+      })
+    }
+  }
+  office.unmapped = office.outside.length
+  office.agents.sort((a, b) => a.id - b.id)
+}
+
+// Build local rosters before the single-floor fallback allocates or drops
+// anyone. Only a pin belonging to this office can reserve a seat in it.
+function nativeOffices(
+  config,
+  db,
+  roots,
+  threads,
+  seated,
+  owners,
+  previous,
+  now,
+) {
+  const teams = new Map()
+  const local = new Map()
+  const links = new Map()
+  const copies = new Map()
+  for (const [key, root] of roots) {
+    if (key !== root || !seated.has(root)) continue
+    const row = threads.get(root)
+    const parent = { ...seated.get(root) }
+    local.set(root, parent)
+    const id = 't3-' + row.run_id
+    const office = {
+      id,
+      name: Object.hasOwn(config.officeNames ?? {}, row.run_id)
+        ? config.officeNames[row.run_id]
+        : parent.project,
+      state: row.status === 'queued' ? 'queued' : 'pending',
+      agents: [],
+      outside: [],
+      unmapped: 0,
+    }
+    teams.set(root, { office, parent, workers: [] })
+  }
+  for (const [worker, owner] of owners) {
+    const team = teams.get(roots.get(owner))
+    if (!team) continue
+    const copy = { ...worker }
+    team.workers.push(copy)
+    copies.set(worker, copy)
+    links.set(copy, owner)
+  }
+  for (const [key, agent] of seated) {
+    if (copies.has(agent)) local.set(key, copies.get(agent))
+  }
+  for (const [worker, owner] of links) {
+    const source = local.get(owner)
+    if (source) worker.parentAssignmentId = source.assignmentId
+  }
+  const leads = new Set([...links.values()].map((key) => local.get(key)))
+  const offices = []
+  for (const { office, parent, workers } of teams.values()) {
+    const prior = previous.get(office.id) ?? new Map()
+    seatOffice(office, parent, workers, leads, prior)
+    if (parent.status === 'work' || workers.some((a) => a.status === 'work'))
+      office.state = 'running'
+    offices.push(office)
+  }
+  assign(links, local)
+  attachSends(db, local, roots, now)
+  return offices
+}
+
 export function discover(data, config, db, previous, describe) {
   const anchor = data.agents.find((a) => a.thread)
   if (!anchor) throw Error('Missing local T3 environment')
@@ -268,41 +429,28 @@ export function discover(data, config, db, previous, describe) {
   }
   coverage.recent.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   coverage.recent = coverage.recent.slice(0, 5)
-  const free = new Set(Array.from({ length: 32 }, (_, i) => i))
-  for (const pin of config.seats) free.delete(pin.id)
-  // Only an exact role name can claim a free orchestrator seat.
-  const remaining = workers.filter((worker) => {
-    const id = ['Delivery orchestrator', 'Quality orchestrator'].indexOf(
-      worker.task,
+  if (config.swarmOnly)
+    data.offices = nativeOffices(
+      config,
+      db,
+      roots,
+      threads,
+      seated,
+      owners,
+      previous,
+      now,
     )
-    if (id === -1) return true
-    if (!free.delete(id)) {
-      // A pinned Viking never turns a second orchestrator into a worker.
-      data.unmapped++
-      return false
-    }
-    worker.id = id
-    data.agents.push(worker)
-    return false
-  })
   const hasChildren = new Set([...owners.values()].map((id) => seated.get(id)))
-  const supervisors = remaining.filter((a) => hasChildren.has(a))
-  const leaf = remaining.filter((a) => !hasChildren.has(a))
-  allocate(data, leaf, new Set([...free].filter((i) => i >= 7)), previous)
-  allocate(
-    data,
-    [...supervisors, ...parents],
-    new Set([2, 3, 4, 5, 6].filter((i) => free.has(i))),
-    previous,
-  )
-  for (const [worker, owner] of owners) {
-    const source = seated.get(owner)
-    if (source?.id != null && source.id !== worker.id)
-      worker.assignedBy = source.id
-  }
+  arrange(data, parents, workers, hasChildren, previous, config.seats)
+  assign(owners, seated)
   attachSends(db, seated, roots, now)
   previous.clear()
   for (const agent of data.agents) previous.set(agent.assignmentId, agent.id)
+  for (const office of data.offices ?? [])
+    previous.set(
+      office.id,
+      new Map(office.agents.map((a) => [a.assignmentId, a.id])),
+    )
   if (config.swarmOnly) attachAtlas(data, config, db)
   return data
 }

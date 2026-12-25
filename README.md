@@ -14,7 +14,9 @@ npm run build
 npm start
 ```
 
-Open [Atlas Office](http://127.0.0.1:4317/) in your browser or paste that address into [T3 Code’s Browser pane](https://t3.codes/docs/browser). Select **Take tour** and **Next stop**. The first handoff follows a retrieval worker, the last stop includes two real screenshots of a fictional date picker. The tour does not send messages or edit files. Use Home to return to the whole office.
+Open [Atlas Office](http://127.0.0.1:4317/) in your browser or paste that address into [T3 Code’s Browser pane](https://t3.codes/docs/browser). Choose a building on the demo campus. Open **Headquarters → Take tour** and **Next stop** to follow a retrieval worker and compare two screenshots of a fictional date picker. The tour does not send messages or edit files. Home shows the whole floor. **Campus** returns to the buildings.
+
+In [Live swarm mode](connectors/README.md#show-only-confirmed-swarms), each run gets a separate office. An active sign counts people with recorded work. Dimmed queued buildings stay closed until work starts and a team is confirmed. Open Astra or Opus at Headquarters for the list of offices. They are reserved display roles. The application neither dispatches work nor changes concurrency. Choose **Demo** to explore the buildings even when no team is working.
 
 - Drag to rotate, right-drag to pan and scroll or pinch to zoom. Select a room or a character. Hover for a short label. Follow moves with the worker.
 - People supports keyboard navigation and filters by name, project, task or role. Escape goes back, H shows the office and + or − changes zoom. The motion control pauses the scene. The app respects the initial reduced-motion preference.
@@ -57,6 +59,8 @@ This PC must be online while it hosts a live office. For another trusted device,
 Stop the server to disconnect. No startup task is installed. Back up your private mappings before removing the checkout. The private configuration, signal files, PNGs and snapshot in your home directory remain until you remove them. If a port is busy set OFFICE_PORT to a free port, and use that port in the URL. If the scene fails to load, check WebGL 2, the build and the local model file. Run npm ci and npm run build again after updating.
 
 ## Develop and verify
+
+- The [editable campus buildings](models/terrace.sculta) are a separate Sculta scene. Export all 84 parts together as `models/terrace.glb`. Run `npm run render:offices` with Playwright Chromium installed to bake the five views, then rebuild. The campus map uses these small renders while the interactive interior pauses in the background. The project draws on the room colors in [Workspace](https://github.com/Edd-io/Workspace) and entrance signs in [Agent Floor](https://github.com/develop212/agent-floor).
 
 - To check frame pacing, run `npm run check:motion` after building and installing Playwright Chromium. It tests direction changes over a label, horizontal wheel input, emulated touch, zoom and worker selection at 1920 × 1080. It requires average and orbit rates of at least 30 FPS and checks that 95% of frame intervals take at most 34 ms. Input timing measures when the browser updates a marker. Physical display latency can differ. Check the printed renderer. For smooth local interaction, open the loopback address in a hardware-accelerated browser.
 

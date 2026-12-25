@@ -13,18 +13,41 @@ import {
 import { relative, isAbsolute, join, sep, extname } from 'node:path'
 
 const hash = (b) => createHash('sha256').update(b).digest('hex')
-const fingerprint = (a) =>
-  hash(JSON.stringify([a.id, a.assignmentId, a.runKey, a.project, a.task]))
+const fingerprint = (a, officeId) => {
+  const identity = [a.id, a.assignmentId, a.runKey, a.project, a.task]
+  if (officeId !== undefined) identity.push(officeId)
+  return hash(JSON.stringify(identity))
+}
+const signalFile = (officeId, id, kind) =>
+  (officeId === undefined ? '' : hash(officeId) + '-') +
+  id +
+  '-' +
+  kind +
+  '.json'
 const valid = (id) => Number.isSafeInteger(id) && id >= 0 && id < 32
 
-function current(events, id) {
+function activeRoster(events, officeId) {
   const feed = JSON.parse(readFileSync(events, 'utf8'))
-  const matches = feed.agents.filter((a) => a.id === id)
   const age = Date.now() - Date.parse(feed.updatedAt)
+  if (feed.connected !== true || !(age >= -5000 && age < 185000))
+    throw Error('No current feed')
+  if (officeId === undefined) return feed.agents
+  const matches = feed.offices?.filter((o) => o.id === officeId)
+  if (
+    feed.coverage?.scope !== 'swarm' ||
+    typeof officeId !== 'string' ||
+    !/^(?:atlas|t3)-[\w:%.+-]{1,512}$/.test(officeId) ||
+    matches?.length !== 1 ||
+    matches[0].state !== 'running'
+  )
+    throw Error('No unique running office')
+  return matches[0].agents
+}
+
+function current(agents, id) {
+  const matches = agents.filter((a) => a.id === id)
   if (
     !valid(id) ||
-    !feed.connected ||
-    !(age >= -5000 && age < 185000) ||
     matches.length !== 1 ||
     !matches[0].assignmentId ||
     matches[0].status !== 'work'
@@ -33,12 +56,12 @@ function current(events, id) {
   return matches[0]
 }
 
-export function reporter({ events, directory, id, assignmentId }) {
+export function reporter({ events, directory, id, assignmentId, officeId }) {
   if (!isAbsolute(events) || !isAbsolute(directory))
     throw Error('Absolute private paths required')
-  const active = current(events, id)
+  const active = current(activeRoster(events, officeId), id)
   if (assignmentId !== active.assignmentId) throw Error('Wrong assignment')
-  const binding = fingerprint(active)
+  const binding = fingerprint(active, officeId)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const dir = realpathSync(directory)
   function save(file, content) {
@@ -47,10 +70,13 @@ export function reporter({ events, directory, id, assignmentId }) {
     renameSync(temp, join(dir, file))
   }
   function send(kind, detail = {}) {
-    if (fingerprint(current(events, id)) !== binding)
+    const roster = activeRoster(events, officeId)
+    if (fingerprint(current(roster, id), officeId) !== binding)
       throw Error('Assignment changed')
+    if (kind === 'sent')
+      detail.recipient = fingerprint(current(roster, detail.to), officeId)
     save(
-      id + '-' + kind + '.json',
+      signalFile(officeId, id, kind),
       JSON.stringify({ binding, at: new Date().toISOString(), ...detail }),
     )
   }
@@ -75,7 +101,7 @@ export function reporter({ events, directory, id, assignmentId }) {
     // Call after the original transport accepts the message.
     sentTo(to) {
       if (id === to) throw Error('Expected another agent')
-      send('sent', { to, recipient: fingerprint(current(events, to)) })
+      send('sent', { to })
     },
     async capture(locator, mask = []) {
       const bytes = await locator.screenshot({
@@ -102,13 +128,13 @@ export function attach(feed, dir) {
     if (!valid(a.id) || !a.assignmentId || a.status !== 'work') continue
     for (const kind of ['vault', 'sent', 'image']) {
       try {
-        const file = join(dir, a.id + '-' + kind + '.json')
+        const file = join(dir, signalFile(feed.id, a.id, kind))
         const st = lstatSync(file)
         if (!st.isFile() || st.size > 2048) continue
         const cue = JSON.parse(readFileSync(file, 'utf8'))
         const age = Date.now() - Date.parse(cue.at)
         if (
-          cue.binding !== fingerprint(a) ||
+          cue.binding !== fingerprint(a, feed.id) ||
           !(age >= 0 && age < (kind === 'image' ? 3600000 : 30000))
         )
           continue
@@ -125,7 +151,7 @@ export function attach(feed, dir) {
           kind === 'sent' &&
           valid(cue.to) &&
           feed.agents.some(
-            (b) => b.id === cue.to && fingerprint(b) === cue.recipient,
+            (b) => b.id === cue.to && fingerprint(b, feed.id) === cue.recipient,
           )
         ) {
           a.to = cue.to

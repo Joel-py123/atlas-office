@@ -69,11 +69,20 @@ Set `discoverActive` and `swarmOnly` to true in your existing private mapping. A
   "atlasResults": "C:/example/parallel-results",
   "legacyResults": "C:/example/swarm-results",
   "swarmRunIds": [],
+  "officeNames": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "Grove booking form"
+  },
   "includeReports": false
 }
 ```
 
 Use `npm run live`. Discovery checks the local T3 database across its projects. Ordinary chats, a title containing “swarm” and unregistered helpers are all excluded. An empty office is expected between swarms.
+
+Each confirmed run gets its own building and 32 positions. Click its sign or model to enter. The short code identifies this run even when two signs have the same name. To give a run a friendly sign, put its exact raw run ID in `officeNames` in your private mapping. Use a short label safe to show locally. Naming a run never enrolls it. The fallback uses a project alias for T3 and a short run label for Atlas. No job prompt is used to infer a project. The positions in the top-level snapshot remain for older clients and may omit or renumber people across offices. New clients should use `offices`, including `outside` for overflow.
+
+An open T3 queue step for a configured Atlas workflow shows a dimmed, locked building. Its team size is still unconfirmed. When a job leaves the queue, it needs current team evidence before the office opens. Missing, stale or unreadable evidence can result in **Activity incomplete**. A pending building has no confirmed active calls. The office never changes scheduler limits. A team that ends or loses confirmation disappears and the view returns to campus.
+
+Names and costumes belong to local seats. The detail panel distinguishes the recorded role from those visuals. A worker who takes on supervision keeps their face. Native teams larger than the room can be inspected in **People → Off floor**. Visible records include the task, status and time when available. Worker screenshots and handoffs require [office-specific checkpoints](../bridge/WORKERS.md). No screenshot or conversation is fabricated for missing events.
 
 - **Atlas parallel** requires a running `atlas-parallel` workflow and matching private `<run-id>/calls.jsonl`. A solo plan is insufficient. The first team-specific role establishes the swarm. The connector ignores a stopped, closed or stale receipt. It retains only the role projection, including recent forwarded report metadata. Leave `includeReports` off to omit note text. Enabling it makes report excerpts available to local clients and the private snapshot.
 - **Sequential Atlas** requires a running `atlas-swarm` workflow and a matching small or full team reservation under `legacyResults`. An idle checkpoint or a planned next step alone is insufficient. Short calls can end between polls.
