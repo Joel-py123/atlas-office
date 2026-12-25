@@ -1,10 +1,11 @@
 // On-demand local connector. Snapshot reads occur only while a client requests live data.
 import { server } from './bridge/server.mjs'
 import { liveRefresh } from './connectors/refresh.mjs'
-import { join } from 'node:path'
+import { join, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
 import { existsSync, readFileSync } from 'node:fs'
-const root = join(homedir(), '.atlas-office')
+const root = process.env.OFFICE_PROFILE_DIR || join(homedir(), '.atlas-office')
+if (!isAbsolute(root)) throw Error('Use an absolute private profile directory')
 const config = join(root, 't3.json'),
   events = join(root, 'office.json')
 if (!existsSync(config))

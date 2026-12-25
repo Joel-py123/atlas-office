@@ -14,7 +14,8 @@
     "dev": "vite",
     "test": "node --test",
     "check": "node checks/browser.mjs && node checks/campus.mjs",
-    "render:offices": "node checks/render-offices.mjs",
+    "render:offices": "node checks/render-offices.mjs && node checks/render-commons.mjs",
+    "check:departments": "node checks/department-map.mjs",
     "check:motion": "node checks/performance.mjs"
   },
   "dependencies": {

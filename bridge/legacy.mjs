@@ -23,7 +23,7 @@ function regular(path, limit) {
 // Called only for a running atlas-swarm workflow in a checked run directory.
 // A checkpoint names the *next* step. The runner creates a one-use reservation
 // just before local inference, with a 90 second timeout and a shared deadline.
-export function legacy(directory, project) {
+export function legacy(directory, project, departmentName) {
   const empty = { agents: [], unmapped: 0 }
   const stopped = () =>
     ['STOP', 'summary.json', 'hold.json'].some((file) =>
@@ -91,7 +91,10 @@ export function legacy(directory, project) {
     return { agents: [], unmapped: 1 }
   const agent = {
     id,
-    project,
+    project:
+      (session.snap?.project === session.job?.project &&
+        departmentName?.(session.snap?.project)) ||
+      project,
     room: rooms.get(step.action),
     status: 'work',
     assignmentId: 'local-' + basename(directory) + '-' + (index + 1),

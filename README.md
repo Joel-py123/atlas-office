@@ -25,6 +25,14 @@ In [Live swarm mode](connectors/README.md#show-only-confirmed-swarms), each run 
 - **People → Who assigned whom** distinguishes recorded T3 assignments from the reporting structure in Atlas. An orchestrator’s report may be forwarded to a worker without assigning the job. The office observes dispatch and never changes it. Missing links mean the selected source cannot establish both endpoints.
 - The demo uses staged events. Live shows only the chosen local source. Disconnected or unmapped seats are unconfirmed, even when parked in the lounge. A sender record is not a read receipt. A linked thread opens T3, where you decide what to send.
 
+## See three departments together
+
+The campus puts three office floors around **Headquarters**. Click a person to inspect the assignment, or a sign to enter a floor. Press Escape to return. The three desks at AI Brain list each department’s runs and workers with a recorded vault read. Receptionists and portfolio managers are visual guides. Demo illustrates handoffs. Live cannot establish any routing or conversation without events from a source.
+
+Each floor has 32 positions. A green ring indicates work, amber means waiting, a diamond marks a vault read and a speech bubble indicates a recent exchange. Hover or focus for a task. An idle demo character and an unconfirmed live seat have different meanings. Unconfirmed positions do not count as workers. Multiple runs in a department stay separate, with additional floors below. Open **People** inside the office to inspect any assignments beyond its seating capacity.
+
+Run `npm run check:departments` after the browser setup below to exercise 96 fictional assignments and measure frame timing where hardware is available. The [Sculta floor and reception source](models/commons.sculta) exports 69 named parts to `models/commons.glb`. The rendering script bakes this scene and the floor’s existing character rigs into reusable images so the overview needs no additional 3D canvases. References include the [central desk in Agent Office](https://github.com/isisever/agent-office) and [status markers in OpenClaw Office](https://github.com/WW-AI-Lab/openclaw-office).
+
 ## Choose a data source
 
 **Use one mode at a time.** Stop the previous server with Ctrl+C. This is a local single-user prototype. The loopback server has no login. Other processes on your machine can read its displayed data. Keep it off shared machines and public networks. No remote agent control, auto-approval or hosted service is included.

@@ -4,29 +4,47 @@ import './campus.css'
 // Demo directors and helpers never enter the live data path.
 export function demoOffices(step) {
   const all = demo(step)
-  return [3, 2]
-    .map((lead, index) => {
-      const project = all[lead].project
-      const members = new Set(
-        all.filter((a) => a.project === project).map((a) => a.id),
-      )
-      if (lead === 2) members.add(34)
-      const people = roster()
-      for (const a of all)
-        if (members.has(a.id)) {
-          const local = { ...a }
-          for (const field of ['assignedBy', 'to', 'reportsTo'])
-            if (!members.has(a[field])) delete local[field]
-          people[a.id] = local
-        }
-      return {
-        id: index ? '01' : '00',
-        name: project,
-        state: 'running',
-        agents: people,
+  return [2, 3, 4].map((lead, index) => {
+    const project = all[lead].project
+    const members = new Set(
+      all.filter((a) => a.project === project).map((a) => a.id),
+    )
+    if (lead === 2) members.add(34)
+    const people = roster()
+    for (const a of all)
+      if (members.has(a.id)) {
+        const local = { ...a }
+        for (const field of ['assignedBy', 'to', 'reportsTo'])
+          if (!members.has(a[field])) delete local[field]
+        people[a.id] = local
       }
-    })
-    .concat({ id: '02', name: 'Northstar', state: 'queued', agents: [] })
+    const desk = people[34]
+    desk.name = ['Robin', 'Sage', 'Mika'][index]
+    if (index !== 0) {
+      const reader = people[index === 1 ? 11 : 18]
+      Object.assign(reader, {
+        room: 'research',
+        project,
+        status: 'work',
+        source: 'vault',
+        assignedBy: 34,
+        task: index === 1 ? 'Check the project brief' : 'Check the launch plan',
+        detail: 'Reading the approved demo notes for this department.',
+      })
+      Object.assign(desk, {
+        status: 'work',
+        to: reader.id,
+        message:
+          'Please check our department notes and return the relevant section.',
+      })
+    }
+    return {
+      id: ['01', '00', '02'][index],
+      name: project,
+      state: 'running',
+      agents: people,
+    }
+  })
 }
 
 export function officeFeed(feed, office) {
@@ -54,10 +72,6 @@ export function title(office) {
     (office.provider ? ' · ' + office.id.slice(0, 5).toUpperCase() : '')
   )
 }
-const styles = ['mint', 'peach', 'iris', 'ice']
-export function buildingStyle(id) {
-  return styles[parseInt(id.slice(0, 5), 16) % styles.length]
-}
 export function activity(o) {
   if (o.state === 'queued')
     return o.provider === 'Atlas' ? 'Queued job · Team unconfirmed' : 'Queued'
@@ -75,83 +89,4 @@ export function activity(o) {
       .filter(Boolean)
       .join(' · ') || 'No open calls'
   )
-}
-
-export function campusView(container, enter) {
-  const path = document.createElement('div')
-  path.className = 'grounds'
-  const heading = document.createElement('div')
-  heading.className = 'campus-heading'
-  const titleEl = document.createElement('h1')
-  titleEl.textContent = 'Campus'
-  const caption = document.createElement('p')
-  caption.setAttribute('aria-live', 'polite')
-  heading.append(titleEl, caption)
-  const park = document.createElement('div')
-  park.className = 'park'
-  const wings = document.createElement('div')
-  wings.className = 'wings'
-  path.append(heading, park)
-  container.append(path)
-  const buttons = new Map()
-  function building(id, style) {
-    const button = document.createElement('button')
-    button.className = 'building ' + style
-    button.dataset.office = id
-    button.onclick = () => enter(id)
-    const model = document.createElement('span')
-    model.className = 'model'
-    const plate = document.createElement('span')
-    plate.className = 'plate'
-    plate.append(
-      document.createElement('strong'),
-      document.createElement('small'),
-    )
-    button.append(model, plate)
-    buttons.set(id, button)
-    return button
-  }
-  const hq = building('hq', 'headquarters')
-  hq.querySelector('strong').textContent = 'Headquarters'
-  park.append(hq, wings)
-  return function draw(offices, live, connected, selected, incomplete) {
-    const count = offices.length
-    const cue = !live
-      ? 'Demo · Choose an office'
-      : !connected
-        ? 'Feed offline · Activity unconfirmed'
-        : incomplete
-          ? 'Activity incomplete · Awaiting team evidence'
-          : !count
-            ? 'No confirmed swarms'
-            : count === 1
-              ? 'One office'
-              : 'Choose an office'
-    if (caption.textContent !== cue) caption.textContent = cue
-    hq.querySelector('small').textContent = live
-      ? 'Astra & Opus · Lounge'
-      : 'All rooms · Take a tour'
-    const present = new Set(offices.map((o) => o.id))
-    for (const [id, b] of buttons)
-      if (id !== 'hq' && !present.has(id)) {
-        b.remove()
-        buttons.delete(id)
-      }
-    wings.hidden = !count
-    wings.style.setProperty('--count', Math.min(3, count))
-    offices.forEach((o, i) => {
-      const b = buttons.get(o.id) || building(o.id, buildingStyle(o.id))
-      b.dataset.state = o.state
-      b.disabled = o.state === 'queued'
-      b.querySelector('strong').textContent = title(o)
-      b.querySelector('small').textContent = activity(o)
-      if (wings.children[i] !== b)
-        wings.insertBefore(b, wings.children[i] || null)
-    })
-    if (selected)
-      (buttons.get(selected)?.disabled
-        ? hq
-        : buttons.get(selected) || hq
-      ).focus({ preventScroll: true })
-  }
 }

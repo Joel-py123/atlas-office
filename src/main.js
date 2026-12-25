@@ -1,11 +1,11 @@
 import './style.css'
 import {
-  campusView,
   demoOffices,
   officeFeed,
   title as officeTitle,
   activity,
 } from './campus'
+import { campusView } from './commons'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { bindSwipe } from './swipe'
@@ -34,6 +34,7 @@ import {
 } from 'lucide'
 import {
   setProjects,
+  departmentLabels,
   rooms,
   projectColor,
   names,
@@ -153,7 +154,7 @@ function demoPeople() {
   currentOffice = demoOffices(step).find((o) => o.id === officeId)
   return currentOffice?.agents || demo(step)
 }
-function enterOffice(id) {
+function enterOffice(id, seat) {
   if (
     live &&
     id !== 'hq' &&
@@ -169,7 +170,10 @@ function enterOffice(id) {
   $('#tour').hidden = live || id !== 'hq'
   if (live) applyFeed(feed, true)
   else setData(demoPeople(), true)
-  campusButton.focus({ preventScroll: true })
+  if (Number.isInteger(seat)) {
+    setView(seat)
+    $('#close').focus({ preventScroll: true })
+  } else campusButton.focus({ preventScroll: true })
 }
 function campusControls() {
   campusButton.hidden = !campusEnabled
@@ -994,6 +998,9 @@ function applyFeed(data, force = false) {
   const initial = !snap?.connected
   snap = data
   const next = roster(data.agents, true)
+  const projectIndex = departmentLabels().indexOf(currentOffice?.name)
+  if (projectIndex >= 0)
+    next[reception].name = ['Robin', 'Sage', 'Mika'][projectIndex]
   if (
     typeof focus === 'number' &&
     agents[focus].occupant !== next[focus].occupant
@@ -1288,7 +1295,7 @@ function bind() {
     flight = null
     following = false
     const b = $('#follow')
-    if (b) b.textContent = 'Follow ' + names[focus]
+    if (b && agents[focus]) b.textContent = 'Follow ' + agents[focus].name
   })
 }
 function pauseUI() {

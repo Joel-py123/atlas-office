@@ -43,6 +43,8 @@ function validate({
   includeTitles = false,
   projectAliases = {},
   officeNames = {},
+  departmentNames = {},
+  departmentGuides = {},
 }) {
   if (
     typeof discoverActive !== 'boolean' ||
@@ -59,6 +61,16 @@ function validate({
     (legacyResults !== undefined &&
       (typeof legacyResults !== 'string' || !isAbsolute(legacyResults))) ||
     typeof includeTitles !== 'boolean' ||
+    [departmentNames, departmentGuides].some(
+      (mapping) =>
+        !mapping ||
+        typeof mapping !== 'object' ||
+        Array.isArray(mapping) ||
+        Object.entries(mapping).some(
+          ([k, v]) => !['web', 'hq', 'sticky'].includes(k) || !label(v, 48),
+        ) ||
+        new Set(Object.values(mapping)).size !== Object.keys(mapping).length,
+    ) ||
     !officeNames ||
     typeof officeNames !== 'object' ||
     Array.isArray(officeNames) ||

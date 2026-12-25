@@ -92,6 +92,23 @@ An assignment edge identifies the parent that launched a helper. A reporting rel
 
 Set `swarmOnly` to false for general T3 discovery. Neither mode covers other T3 installations or uninstrumented external providers.
 
+## Set up permanent department floors
+
+Save three distinct project names as a JSON array in `projects.json` beside your private `t3.json`, for example `["Grove", "Orbit", "Harbor"]`. The first project sits on the left, the second on the right, and the third above the shared AI Brain. For native T3 use matching `projectAliases` or pin labels. Exact enrollment still applies. An optional fourth name remains available in the tour.
+
+For Atlas, merge the following example into your private mapping. Use the actual project guidance filenames recorded by your runner. Leave the guide mapping out if your runner does not record that evidence.
+
+```json
+{
+  "departmentNames": {"web": "Grove", "sticky": "Orbit", "hq": "Harbor"},
+  "departmentGuides": {"web": "Grove rules.md", "sticky": "Orbit rules.md", "hq": "Harbor rules.md"}
+}
+```
+
+An explicit run name takes precedence. The parallel connector checks the project guidance receipt, and the sequential connector compares the job and snapshot projects. Unknown and queued runs without verified project information retain their separate label. The connector never classifies a job by searching chat text. Reception buttons open current evidence for a department without starting agents.
+
+For a separate local test instance set `OFFICE_PROFILE_DIR` to an absolute private directory containing its own mapping and labels, and `OFFICE_PORT` to a free port before running `npm run live`. Use a separate snapshot and signals directory for each instance. This isolates monitoring data. It does not isolate jobs or increase the scheduler limit.
+
 ## Start and verify the standalone polling process
 
 Build the office using the main README. In a terminal at the office checkout, run

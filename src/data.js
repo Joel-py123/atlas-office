@@ -23,6 +23,9 @@ export function projectColor(p) {
   return p ? 'hsl(' + hue + ',75%,65%)' : '#95a6bd'
 }
 const aliases = new Map()
+export function departmentLabels() {
+  return ['Grove', 'Orbit', 'Harbor'].map((k) => aliases.get(k)).filter(Boolean)
+}
 export function setProjects(labels) {
   if (!Array.isArray(labels)) return
   const defaults = ['Grove', 'Orbit', 'Harbor', 'Ember']
