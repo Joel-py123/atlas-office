@@ -4,6 +4,7 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { reportReception } from '../bridge/checkpoint.mjs'
 import { server } from '../bridge/server.mjs'
 
 // Each run owns the same 32 seat numbers. Only the first has a vault event.
@@ -33,7 +34,8 @@ function team(name, run = 1, revision = 1) {
 
 const dir = mkdtempSync(join(tmpdir(), 'atlas-department-map-'))
 const events = join(dir, 'office.json')
-const app = server({ events, projects })
+const directory = join(dir, 'signals')
+const app = server({ events, projects, screenshots: directory })
 function publish(offices) {
   const snapshot = {
     source: 'T3',
@@ -151,6 +153,37 @@ async function measure(page) {
     p95PointerToNextFrameMs: p95(events),
   })
   assert(fps >= 30, 'Below 30 FPS while hovering on the campus')
+  const map = page.locator('.district-map')
+  const yaw = await map.getAttribute('data-yaw')
+  await page.mouse.move(900, 600)
+  await page.mouse.down()
+  await page.evaluate(() => {
+    window.turnFrames = []
+  })
+  await page.mouse.move(1170, 620, { steps: 60 })
+  await page.mouse.up()
+  const turns = await page.evaluate(() => window.turnFrames)
+  assert(turns.length > 10)
+  const renderedFPS = (1000 * (turns.length - 1)) / (turns.at(-1) - turns[0])
+  console.log(
+    '3D campus orbit FPS',
+    renderedFPS.toFixed(1),
+    'frames drawn',
+    turns.length,
+  )
+  assert(renderedFPS >= 30)
+  assert.notEqual(await map.getAttribute('data-yaw'), yaw)
+  await page.getByRole('button', { name: 'Reset campus view' }).click()
+  await page.waitForFunction(
+    (y) => document.querySelector('.district-map').dataset.yaw === y,
+    yaw,
+  )
+  await page.mouse.move(900, 600)
+  await page.mouse.wheel(0, -95)
+  await page.waitForFunction(
+    () => Number(document.querySelector('.district-map').dataset.zoom) > 100,
+  )
+  await page.getByRole('button', { name: 'Reset campus view' }).click()
 }
 
 let browser
@@ -166,6 +199,14 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1920, height: 1080 },
   })
+  await page.addInitScript(() => {
+    const clear = WebGL2RenderingContext.prototype.clear
+    WebGL2RenderingContext.prototype.clear = function (...args) {
+      if (window.turnFrames && this.canvas.classList.contains('courtyard'))
+        window.turnFrames.push(performance.now())
+      return clear.apply(this, args)
+    }
+  })
   page.setDefaultTimeout(16000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -179,6 +220,7 @@ try {
   const back = () => page.locator('#campus-button').click()
   const working = '.seat[data-status="work"]'
   await page.goto(url + '/#live')
+  await campus.locator('canvas.courtyard').waitFor()
   await campus.locator(working).nth(95).waitFor()
   assert.equal(await campus.locator('.bay').count(), 3)
   assert.equal(await campus.locator('.reception:visible').count(), 3)
@@ -192,8 +234,36 @@ try {
       Array.from({ length: 32 }, (_, i) => i),
     )
   }
+  assert.equal(await campus.locator('.media-door').count(), 1)
+  assert.equal(await campus.locator('.seat[data-station=video]').count(), 18)
+  await campus.locator('.media-door').click()
+  assert.equal(await page.locator('.station-member').count(), 18)
+  await page.keyboard.press('Escape')
+  await campus.locator('button[data-station=review].station').click()
+  assert.match(await page.locator('.station-sheet').innerText(), /Verify/)
+  assert.equal(await page.locator('.station-member').count(), 21)
+  await page.keyboard.press('Escape')
   await layout(page, 1920, 1080)
   await measure(page)
+  assert.equal(
+    await campus.locator('.signal').count(),
+    0,
+    'A vault read is not a conversation',
+  )
+  reportReception(
+    {
+      events,
+      directory,
+      officeId: 't3-Cove-1',
+      assignmentId: 'Cove-1-7',
+      id: 7,
+    },
+    'to-desk',
+  )
+  await campus.locator('.signal').click()
+  assert.match(await panel.innerText(), /Remy.*Robin/)
+  assert.match(await panel.innerText(), /Reception/)
+  await back()
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await layout(page, 1280, 800)
   const card = page.locator('#reception-card')
@@ -262,6 +332,7 @@ try {
   assert.equal(await bay('Cove').locator(working).count(), 0)
   assert.equal(await campus.locator(working).count(), 64)
   publish([team('Cove', 2), team('Loft', 1, 3), team('Fern')])
+  assert.equal(await campus.locator('.signal').count(), 0)
   await seat('Cove').click()
   await panel.getByText('Cove run 2 revision 1', { exact: true }).waitFor()
   assert.deepEqual(errors, [])

@@ -36,6 +36,7 @@ function validate({
   seats,
   discoverActive = false,
   swarmOnly = false,
+  autoRegisterSwarms = false,
   swarmRunIds = [],
   atlasResults,
   legacyResults,
@@ -49,6 +50,8 @@ function validate({
   if (
     typeof discoverActive !== 'boolean' ||
     typeof swarmOnly !== 'boolean' ||
+    typeof autoRegisterSwarms !== 'boolean' ||
+    (autoRegisterSwarms && !swarmOnly) ||
     (swarmOnly && !discoverActive) ||
     typeof includeReports !== 'boolean' ||
     !Array.isArray(swarmRunIds) ||

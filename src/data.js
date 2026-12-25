@@ -1,9 +1,9 @@
 export const rooms = {
   research: ['Research', -8, -5, '#5fe2d7', 'Search'],
   build: ['Build', 0, -7.2, '#83adff', 'Blocks'],
-  review: ['Review', 8, -5, '#ffc177', 'ListChecks'],
-  debug: ['Debugging', -9, 2, '#ff848b', 'Bug'],
-  video: ['Studio', 9, 2, '#d7a4ff', 'Clapperboard'],
+  review: ['Verify', 8, -5, '#ffc177', 'ListChecks'],
+  debug: ['Debug', -9, 2, '#ff848b', 'Bug'],
+  video: ['Team desk', 9, 2, '#d7a4ff', 'Users'],
   lounge: ['Lounge', 0, 7.5, '#9bdbc2', 'Armchair'],
   brain: ['AI Brain', 0, 0, '#95edff', 'Orbit'],
   web: ['Web', 3.65, 1.3, '#fcba84', 'Globe'],
@@ -67,7 +67,7 @@ export function roster(list = [], live = false) {
         detail:
           'Robin is the reception desk for AI Brain. Retrieval workers look up approved notes and return their findings. ' +
           (live
-            ? 'This desk has no live receptionist feed.'
+            ? 'An exchange appears only with a recent reception receipt.'
             : 'This is a fictional example.'),
       }
     const reserved = id >= 32
@@ -81,7 +81,9 @@ export function roster(list = [], live = false) {
       room:
         status === 'idle' || status === 'unknown' || !rooms[a.room]
           ? 'lounge'
-          : a.room,
+          : a.stationUnknown
+            ? 'video'
+            : a.room,
       project: status === 'idle' ? '' : a.project || '',
       task: reserved
         ? 'On standby at Headquarters'

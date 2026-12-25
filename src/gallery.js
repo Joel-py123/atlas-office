@@ -180,31 +180,18 @@ function debug(c) {
 }
 
 function video(c) {
-  sky(c, '#8a4cda', '#ed88c2')
-  c.translate(480, 195)
-  c.rotate(-0.095)
-  c.fillStyle = '#211c42'
-  c.fillRect(-540, -147, 1080, 294)
-  c.fillStyle = '#f9d5ff'
-  for (let x = -520; x < 520; x += 44) {
-    c.fillRect(x, -138, 24, 17)
-    c.fillRect(x, 121, 24, 17)
+  sky(c, '#494c92', '#9e9dda')
+  for (const [x, y] of [
+    [140, 100],
+    [395, 282],
+    [660, 105],
+    [830, 245],
+  ]) {
+    line(c, cream, 12, 'M480 195L' + x + ' ' + y)
+    disc(c, '#c9fff3', x, y, 42)
   }
-  const colours = ['#fa9885', '#cc70b2', '#7458c6']
-  for (let i = 0; i < 3; i++) {
-    c.save()
-    c.translate(-445 + 305 * i, -106)
-    c.beginPath()
-    c.rect(0, 0, 281, 212)
-    c.clip()
-    c.fillStyle = colours[i]
-    c.fillRect(0, 0, 281, 212)
-    disc(c, '#ffde8c', 86 + i * 50, 67 + i * 26, 51)
-    shape(c, '#663689', 'M0 157L95 99L180 166L258 116L292 150V212H0Z')
-    shape(c, '#352667', 'M0 178L40 160L129 186L223 140L289 177V212H0Z')
-    star(c, 240, 40, 21)
-    c.restore()
-  }
+  disc(c, '#ffb475', 480, 195, 82)
+  disc(c, cream, 480, 195, 45)
 }
 
 function lounge(c) {

@@ -4,18 +4,37 @@ import { attachAtlas, attachSends } from './swarms.mjs'
 
 // The CLI supplies the environment and verifies that the pinned project is
 // reachable. This transaction supplies current states, even between CLI checks.
-function readThreads(db) {
+function readThreads(db, auto) {
+  // Some older projections lack lineage and delegate metadata. Never read a
+  // prompt or a result to infer membership. Only extract the relationship IDs.
+  const hasPayload = (table) =>
+    auto &&
+    db
+      .prepare('PRAGMA table_info(orchestration_v2_projection_' + table + ')')
+      .all()
+      .some((c) => c.name === 'payload_json')
+  const withThreads = hasPayload('threads')
+  const withRuns = hasPayload('runs')
+  const lineage = withThreads
+    ? "CASE WHEN json_extract(t.payload_json,'$.lineage.relationshipToParent')='subagent' THEN json_extract(t.payload_json,'$.lineage.parentThreadId') END"
+    : 'NULL'
+  const delegate = withRuns
+    ? "json_extract(r.payload_json,'$.delegatedTaskId')"
+    : 'NULL'
   return db
     .prepare(
       `
     SELECT t.thread_id, t.project_id, t.updated_at,
-           r.run_id, r.status, r.completed_at,
+           r.run_id, r.status, r.completed_at, r.ordinal,
+           ${lineage} AS parent_id, ${delegate} AS delegate_id,
            EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests q
                   WHERE q.thread_id=t.thread_id AND q.status='pending') AS pending
     FROM orchestration_v2_projection_threads t
     LEFT JOIN orchestration_v2_projection_runs r ON r.thread_id=t.thread_id
       AND r.ordinal=(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=t.thread_id)
     WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+      ${withThreads ? 'AND (t.payload_json IS NULL OR json_valid(t.payload_json))' : ''}
+      ${withRuns ? 'AND (r.payload_json IS NULL OR json_valid(r.payload_json))' : ''}
   `,
     )
     .all()
@@ -54,9 +73,101 @@ function display(title, fallback) {
 const active = (s) =>
   ['running', 'preparing', 'starting', 'waiting', 'queued'].includes(s)
 const digest = (key) => createHash('sha256').update(key).digest('hex')
-const alias = (id) => digest(id).slice(0, 6)
 const terminal = (s) =>
   ['completed', 'cancelled', 'failed', 'interrupted'].includes(s)
+
+// A title is only a hint. Require an initial action and its object. Reject
+// office labels, broad role names and mixed assignments.
+function titleRoom(task, names) {
+  const text = task.trim().toLowerCase()
+  if (
+    names.has(text) ||
+    /\b(?:office|headquarters|team|worker|lead|orchestrator|helper|supervisor|agent|department|room|desk|project|specialist|manager|workspace|hub)s?\b/.test(
+      text,
+    ) ||
+    /\s(?:and|or|then|&)\s/.test(text)
+  )
+    return
+  if (/^(?:edit|cut|render) (?:(?:a|the) )?(?:video|reel|clip)s?\b/.test(text))
+    return 'video'
+  const match =
+    /^(debug|research|verify|review|audit|build|implement)\s+[\p{L}\p{N}]/u.exec(
+      text,
+    )
+  if (!match) return
+  return {
+    debug: 'debug',
+    research: 'research',
+    verify: 'review',
+    review: 'review',
+    audit: 'review',
+    build: 'build',
+    implement: 'build',
+  }[match[1]]
+}
+
+function station(agent, pin, names) {
+  const hint = titleRoom(agent.task, names)
+  if (pin) {
+    agent.room = pin.room
+    agent.stationSource = 'Mapped desk'
+  } else if (agent.source === 'web') {
+    agent.room = 'research'
+    agent.stationSource = 'Recent web search'
+  } else if (hint) {
+    agent.room = hint
+    agent.stationSource = 'From task title'
+  } else {
+    agent.room = 'build'
+    agent.stationUnknown = true
+  }
+  agent.detail += ' ' + (agent.stationSource || 'Station unconfirmed') + '.'
+}
+
+// Require a live edge from the owner's latest run. A delegate can continue
+// after its owner ends or be used for a later task on the same child thread.
+// Neither proves that the original team is still at work.
+function currentAssignments(records, threads) {
+  const claims = new Map()
+  const current = records.filter((row) => {
+    const owner = threads.get(row.thread_id)
+    if (
+      !row.subagent_id ||
+      !row.run_id ||
+      owner?.run_id !== row.run_id ||
+      owner.completed_at ||
+      !active(owner.status) ||
+      row.completed_at ||
+      !active(row.status)
+    )
+      return false
+    const child = threads.get(row.child_thread_id)
+    if (
+      row.child_thread_id &&
+      (!child ||
+        child === owner ||
+        child.completed_at ||
+        (child.parent_id && child.parent_id !== row.thread_id) ||
+        (child.run_id && !active(child.status)))
+    )
+      return false
+    if (row.origin === 'app_owned') {
+      if (!child?.run_id) return false
+      if (
+        (child.delegate_id || child.ordinal > 1) &&
+        child.delegate_id !== row.subagent_id
+      )
+        return false
+    }
+    if (child) claims.set(child, (claims.get(child) || 0) + 1)
+    return true
+  })
+  return current.filter(
+    (row) =>
+      !row.child_thread_id ||
+      claims.get(threads.get(row.child_thread_id)) === 1,
+  )
+}
 
 // Keep active assignments stable even if a newer record appears before them.
 // Pins are reserved even when their thread is absent.
@@ -166,6 +277,8 @@ function seatOffice(office, parent, workers, leads, prior) {
         sourceRole: agent.sourceRole,
         project: agent.project,
         room: agent.room,
+        stationUnknown: agent.stationUnknown,
+        stationSource: agent.stationSource,
         parentAssignmentId: agent.parentAssignmentId,
       })
     }
@@ -244,7 +357,17 @@ export function discover(data, config, db, previous, describe) {
   const now = Date.now(),
     since = new Date(now - 15 * 60 * 1000).toISOString()
   const pins = new Map(config.seats.map((s) => [s.threadId, s]))
-  const threads = new Map(readThreads(db).map((t) => [t.thread_id, t]))
+  const names = new Set(
+    [
+      ...config.seats.map((s) => s.project),
+      ...Object.values(config.projectAliases ?? {}),
+      ...Object.values(config.departmentNames ?? {}),
+      ...Object.values(config.officeNames ?? {}),
+    ].map((name) => name.trim().toLowerCase()),
+  )
+  const threads = new Map(
+    readThreads(db, config.autoRegisterSwarms).map((t) => [t.thread_id, t]),
+  )
   const title =
     config.includeTitles &&
     db.prepare(
@@ -274,8 +397,33 @@ export function discover(data, config, db, previous, describe) {
   })
   if (config.swarmOnly) {
     const enrolled = new Set(config.swarmRunIds)
+    if (config.autoRegisterSwarms) {
+      const current = currentAssignments(records, threads)
+      const atlas =
+        config.atlasResults || config.legacyResults
+          ? new Set(
+              db
+                .prepare(
+                  "SELECT run_id FROM workflow_runs WHERE workflow IN ('atlas-parallel','atlas-swarm') AND status='running' AND ended_at IS NULL",
+                )
+                .all()
+                .map((row) => row.run_id),
+            )
+          : new Set()
+      for (const row of current) {
+        if (
+          !atlas.has(row.run_id) &&
+          /^[\w:%.+-]{1,512}$/.test(row.run_id) &&
+          !/^(?:workflow|mcp):/.test(row.thread_id)
+        )
+          enrolled.add(row.run_id)
+      }
+      records = current
+    }
     for (const t of threads.values()) {
       if (
+        !t.parent_id &&
+        !/^thread:(?:delegated-task|subagent):/.test(t.thread_id) &&
         !childIds.has(t.thread_id) &&
         enrolled.has(t.run_id) &&
         !t.completed_at &&
@@ -316,11 +464,8 @@ export function discover(data, config, db, previous, describe) {
   function context(t) {
     const pin = pins.get(t.thread_id)
     return {
-      room: pin?.room || 'build',
       project:
-        pin?.project ||
-        config.projectAliases?.[t.project_id] ||
-        'Project ' + alias(t.project_id),
+        pin?.project || config.projectAliases?.[t.project_id] || 'T3 team',
       thread: uuid(t.thread_id) ? base + t.thread_id : undefined,
     }
   }
@@ -345,16 +490,15 @@ export function discover(data, config, db, previous, describe) {
       ...context(row),
       assignmentId: key,
       runKey: row.run_id,
-      task: pin?.task || taskFor(row, 'T3 run ' + alias(key)),
+      task: pin?.task || taskFor(row, 'T3 lead'),
       source: null,
       updatedAt: row.updated_at,
       viaLead: false,
       status,
-      detail: pin
-        ? detail
-        : detail + ' Build is the default room for unmapped threads.',
+      detail,
     }
     if (row.run_id) describe(agent, row.run_id)
+    station(agent, pin, names)
     seated.set(key, agent)
     if (pin) {
       agent.id = pin.id
@@ -374,7 +518,11 @@ export function discover(data, config, db, previous, describe) {
     if (seen.has(identity)) continue
     seen.add(identity)
     const kind = delegated ? 'Delegated' : 'Native'
-    const task = taskFor(child, kind + ' worker ' + assignmentId.slice(-6))
+    const pin =
+      child?.project_id === config.projectId
+        ? pins.get(row.child_thread_id)
+        : undefined
+    const task = pin?.task || taskFor(child, kind + ' helper')
     // App-owned delegates have an independent run that can outlive the parent.
     // Native children instead belong to the exact active parent run.
     const ended = row.completed_at || terminal(row.status)
@@ -413,11 +561,7 @@ export function discover(data, config, db, previous, describe) {
       source: null,
       updatedAt:
         child?.updated_at > row.updated_at ? child.updated_at : row.updated_at,
-      detail:
-        kind +
-        ' worker ' +
-        (waiting ? 'is waiting.' : 'is active.') +
-        ' Room inherited from the parent.',
+      detail: kind + ' worker ' + (waiting ? 'is waiting.' : 'is active.'),
       viaLead: !direct,
     }
     if (direct) worker.thread = base + row.child_thread_id
@@ -425,6 +569,7 @@ export function discover(data, config, db, previous, describe) {
     if (row.child_thread_id) seated.set(row.child_thread_id, worker)
     if (parent.run_id === row.run_id) owners.set(worker, parent.thread_id)
     describe(worker, worker.runKey || row.run_id, row)
+    station(worker, pin, names)
     workers.push(worker)
   }
   coverage.recent.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

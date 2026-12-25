@@ -1,3 +1,4 @@
+import { reception } from './data.js'
 // Keep a workflow's reporting structure separate from observed messages.
 export function exchanges(agents) {
   const pairs = new Map()
@@ -8,6 +9,14 @@ export function exchanges(agents) {
     pairs.get(key).events.push({ ...event, from, to })
   }
   for (const a of agents) {
+    if (!a) continue
+    if (a.reception && agents[reception]) {
+      const incoming = a.reception === 'from-desk'
+      add(incoming ? reception : a.id, incoming ? a.id : reception, {
+        kind: 'Reception',
+        at: a.receptionAt,
+      })
+    }
     if (a.to != null)
       add(a.id, a.to, {
         kind: 'Message',

@@ -183,11 +183,18 @@ try {
   const twins = ['Birch', 'Maple'].map((name) => ({
     ...office(name),
     name: 'Shared studio',
+    agents: office(name).agents.map((a) =>
+      a.id === 2 ? { ...a, task: 'Same job' } : a,
+    ),
   }))
   publish(twins)
   const sameName = building('Shared studio')
   await sameName.nth(1).waitFor()
-  const labels = await sameName.allTextContents()
+  const labels = await sameName.locator('strong').allTextContents()
+  assert.deepEqual(labels.slice().sort(), [
+    'Team 1 \u00b7 Shared studio',
+    'Team 2 \u00b7 Shared studio',
+  ])
   assert.equal(new Set(await sameName.allInnerTexts()).size, 2)
   const seen = new Set()
   for (const [index, label] of labels.entries()) {
@@ -264,19 +271,11 @@ try {
     assert.equal(await buildings.count(), 4)
     assert.doesNotMatch(await campus.innerText(), /Birch|Maple|Cedar/)
     assert(await campus.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
-    const models = await buildings.locator('.model').evaluateAll((els) =>
-      Promise.all(
-        els.map(async (el) => {
-          const image = new Image()
-          image.src =
-            getComputedStyle(el).backgroundImage.match(/^url\("(.+)"\)$/)[1]
-          await image.decode()
-          const rect = el.getBoundingClientRect()
-          return image.naturalWidth > 0 && rect.width > 80 && rect.height > 70
-        }),
-      ),
-    )
-    assert.deepEqual(models, [true, true, true, true])
+    const court = campus.locator('canvas.courtyard')
+    await court.waitFor()
+    const { width: cw, height: ch } = await court.boundingBox()
+    assert(cw >= width - 2 && ch > 400)
+    assert.equal(await campus.locator('.bay .entrance').count(), 3)
     const grove = building('Grove')
     const active = Number((await grove.innerText()).match(/(\d+) working/)[1])
     await grove.click()

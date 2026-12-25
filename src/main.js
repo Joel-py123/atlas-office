@@ -1,6 +1,7 @@
 import './style.css'
 import {
   demoOffices,
+  labelTeams,
   officeFeed,
   title as officeTitle,
   activity,
@@ -24,7 +25,6 @@ import {
   Blocks,
   ListChecks,
   Bug,
-  Clapperboard,
   Armchair,
   Orbit,
   Globe,
@@ -59,7 +59,6 @@ const icons = {
   Blocks,
   ListChecks,
   Bug,
-  Clapperboard,
   Armchair,
   Orbit,
   Globe,
@@ -122,10 +121,14 @@ const map = new Map(),
 const small = () => innerWidth <= 850
 let pairs = [],
   selectedPair
+const teamOrdinals = new Map()
 const layer = exchangeLayer(stage, openPair)
 const campus = $('#campus')
 const campusButton = $('#campus-button')
-const paintCampus = campusView(campus, enterOffice)
+const paintCampus = campusView(campus, enterOffice, (id, key) => {
+  enterOffice(id)
+  if (campus.hidden && currentOffice?.id === id) openPair(key)
+})
 let feed,
   currentOffice,
   officeId,
@@ -250,11 +253,7 @@ function relations(a) {
   const team = agents.filter((b) => b.reportsTo === a.id)
   const related = pairs.filter((p) => p.from === a.id || p.to === a.id)
   return (
-    (a.parent && !parent
-      ? '<p>Assigned by record ' +
-        escape(a.parent.slice(0, 7)) +
-        ' · Off floor</p>'
-      : '') +
+    (a.parent && !parent ? '<p>Assigned by an off-floor lead</p>' : '') +
     (parent
       ? '<h2>Assigned by</h2>' +
         row(parent) +
@@ -422,7 +421,9 @@ function members(id) {
         (id === 'brain' && a.id === reception) ||
         a.source === (id === 'brain' ? 'vault' : 'web'),
     )
-  return agents.filter((a) => a.room === id)
+  return agents.filter(
+    (a) => a.room === id && (id !== 'video' || a.stationUnknown),
+  )
 }
 function row(a) {
   return (
@@ -466,14 +467,12 @@ function extraAssignments() {
           escape(a.task) +
           '</p>' +
           escape(a.detail) +
-          '<small>Record ' +
-          escape(a.occupant.slice(0, 7)) +
-          ' · ' +
+          '<small>Updated ' +
           new Date(a.updatedAt).toLocaleTimeString() +
           '</small>' +
           (a.parent
             ? '<p>Assigned by ' +
-              escape(parent?.name || 'record ' + a.parent.slice(0, 7)) +
+              escape(parent?.name || 'a lead off the floor') +
               '</p>'
             : '') +
           '</div>'
@@ -489,7 +488,7 @@ function activityDetails() {
   const scope = currentOffice
     ? officeTitle(currentOffice) + ' · ' + currentOffice.provider
     : c?.scope === 'swarm'
-      ? 'Atlas swarms and enrolled T3 runs only'
+      ? 'Atlas swarms and active T3 teams'
       : c?.scope === 'active'
         ? 'Active T3 projects on this PC'
         : snap?.source === 'T3'
@@ -682,13 +681,12 @@ function drawPanel() {
         displayStatus[a.status] +
         '</p><div class="card">' +
         (a.project ? dot(a.project) + ' ' + escape(a.project) + ' · ' : '') +
-        rooms[a.room][0] +
-        (live &&
-        snap?.source === 'T3' &&
-        a.room !== 'lounge' &&
-        a.id !== reception
-          ? ' · Assigned room'
-          : '') +
+        (a.room === 'video' && !a.stationUnknown ? 'Media' : rooms[a.room][0]) +
+        (a.stationUnknown
+          ? ' \u00b7 Station unconfirmed'
+          : a.stationSource
+            ? ' \u00b7 ' + escape(a.stationSource)
+            : '') +
         '<h2>' +
         escape(a.task) +
         '</h2><p>' +
@@ -699,8 +697,6 @@ function drawPanel() {
             escape(officeTitle(currentOffice)) +
             ' · ' +
             currentOffice.provider +
-            ' record ' +
-            escape(a.occupant.slice(0, 7)) +
             '</p>'
           : '') +
         (a.updatedAt
@@ -895,6 +891,7 @@ async function refresh() {
     lastContact = Date.parse(data.updatedAt)
   const hadCampus = campusEnabled
   const lostContact = feed?.connected && !data.connected
+  labelTeams(data.offices || [], teamOrdinals)
   feed = data
   campusEnabled = Array.isArray(data.offices) || (!data.connected && hadCampus)
   campusControls()
@@ -1102,6 +1099,10 @@ function labelFrame() {
     const b = tags[a.id],
       p = world.people[a.id],
       hot = a.id === focus
+    if (a.room === 'video' && !a.stationUnknown && !hot) {
+      b.hidden = true
+      continue
+    }
     const show =
       a.id === hovered ||
       hot ||

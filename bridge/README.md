@@ -30,6 +30,12 @@ node bridge/server.mjs
 
 On macOS or Linux, run `OFFICE_EVENTS="$HOME/.atlas-office/office.json" node bridge/server.mjs`. If the file is absent, invalid or too large, the API reports an unavailable feed. Supplying both inputs also disables the feed. After stopping the server and exporter, unset the variables or close the shell to return to the demo. Remove the private exports when no longer needed. Keep original job records separate.
 
+## Reception checkpoints
+
+Only a trusted transport that observed a real exchange should call `reportReception` from [checkpoint.mjs](checkpoint.mjs). Pass the same private options as the [worker reporter](WORKERS.md), including the exact office, seat and assignment. After the worker's request reaches reception, use `reportReception(options, 'to-desk')`. After the desk sends a reply to this worker, use `reportReception(options, 'from-desk')`. The call records a cue and sends no message.
+
+The local API exposes only the latest direction as `reception` and its UTC timestamp as `receptionAt` on that office's working or waiting agent for up to 30 seconds. A queued office, conflicting seat or changed assignment invalidates the cue. Message text stays outside the signal. A vault read, job title, assignment link or raw snapshot field cannot supply the cue. Without transport instrumentation, no desk exchange appears. Like the other checkpoints, these markers rely on the trustworthiness of local writers.
+
 ## Publish a snapshot
 
 Use UTF-8 JSON, up to 1 MiB and 128 rows. Replace the whole file atomically. The producer owns identity, permission checks and redaction. Include only short, approved display labels. Keep prompts, transcripts, filenames of notes, secrets and personal details out of the export. The bridge drops unexpected fields and screens labels for common path, link and credential patterns. These checks cannot identify all private text.

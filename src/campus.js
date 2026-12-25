@@ -18,6 +18,14 @@ export function demoOffices(step) {
           if (!members.has(a[field])) delete local[field]
         people[a.id] = local
       }
+    // The sample film is produced for one team at the shared Media office.
+    if (index === 0)
+      for (const id of [5, 22])
+        people[id] = {
+          ...all[id],
+          project,
+          assignedBy: id === 22 ? 5 : undefined,
+        }
     const desk = people[34]
     desk.name = ['Robin', 'Sage', 'Mika'][index]
     if (index !== 0) {
@@ -66,11 +74,29 @@ export function officeFeed(feed, office) {
   }
 }
 
+export function labelTeams(offices, ordinals) {
+  for (const office of offices) {
+    if (office.provider === 'Atlas' && /^Atlas [a-f0-9]{6}$/i.test(office.name))
+      office.name = 'Atlas'
+  }
+  const running = new Set(offices.map((o) => o.id))
+  for (const key of ordinals.keys()) if (!running.has(key)) ordinals.delete(key)
+  for (const o of offices) {
+    const peers = offices.filter((p) => p.name === o.name)
+    if (peers.length < 2) continue
+    if (!ordinals.has(o.id)) {
+      const taken = new Set(peers.map((p) => ordinals.get(p.id)))
+      let n = 1
+      while (taken.has(n)) n++
+      ordinals.set(o.id, n)
+    }
+    o.teamNumber = ordinals.get(o.id)
+  }
+}
 export function title(office) {
-  return (
-    office.name +
-    (office.provider ? ' · ' + office.id.slice(0, 5).toUpperCase() : '')
-  )
+  return office.teamNumber
+    ? 'Team ' + office.teamNumber + ' \u00b7 ' + office.name
+    : office.name
 }
 export function activity(o) {
   if (o.state === 'queued')

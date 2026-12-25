@@ -26,7 +26,7 @@ const signalFile = (officeId, id, kind) =>
   '.json'
 const valid = (id) => Number.isSafeInteger(id) && id >= 0 && id < 32
 
-function activeRoster(events, officeId) {
+function activeRoster(events, officeId, reception) {
   const feed = JSON.parse(readFileSync(events, 'utf8'))
   const age = Date.now() - Date.parse(feed.updatedAt)
   if (feed.connected !== true || !(age >= -5000 && age < 185000))
@@ -38,28 +38,47 @@ function activeRoster(events, officeId) {
     typeof officeId !== 'string' ||
     !/^(?:atlas|t3)-[\w:%.+-]{1,512}$/.test(officeId) ||
     matches?.length !== 1 ||
-    matches[0].state !== 'running'
+    (matches[0].state !== 'running' &&
+      !(reception && matches[0].state === 'pending'))
   )
     throw Error('No unique running office')
   return matches[0].agents
 }
 
-function current(agents, id) {
+function uniqueParticipant(agents, a) {
+  return (
+    typeof a.assignmentId === 'string' &&
+    agents.filter(
+      (other) => other.id === a.id || other.assignmentId === a.assignmentId,
+    ).length === 1
+  )
+}
+
+function current(agents, id, reception) {
   const matches = agents.filter((a) => a.id === id)
   if (
     !valid(id) ||
     matches.length !== 1 ||
     !matches[0].assignmentId ||
-    matches[0].status !== 'work'
+    (reception && !uniqueParticipant(agents, matches[0])) ||
+    (matches[0].status !== 'work' &&
+      !(reception && matches[0].status === 'waiting'))
   )
     throw Error('No unique active assignment')
   return matches[0]
 }
 
-export function reporter({ events, directory, id, assignmentId, officeId }) {
+function channel(
+  { events, directory, id, assignmentId, officeId },
+  reception = false,
+) {
   if (!isAbsolute(events) || !isAbsolute(directory))
     throw Error('Absolute private paths required')
-  const active = current(activeRoster(events, officeId), id)
+  const active = current(
+    activeRoster(events, officeId, reception),
+    id,
+    reception,
+  )
   if (assignmentId !== active.assignmentId) throw Error('Wrong assignment')
   const binding = fingerprint(active, officeId)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -70,8 +89,8 @@ export function reporter({ events, directory, id, assignmentId, officeId }) {
     renameSync(temp, join(dir, file))
   }
   function send(kind, detail = {}) {
-    const roster = activeRoster(events, officeId)
-    if (fingerprint(current(roster, id), officeId) !== binding)
+    const roster = activeRoster(events, officeId, reception)
+    if (fingerprint(current(roster, id, reception), officeId) !== binding)
       throw Error('Assignment changed')
     if (kind === 'sent')
       detail.recipient = fingerprint(current(roster, detail.to), officeId)
@@ -80,6 +99,18 @@ export function reporter({ events, directory, id, assignmentId, officeId }) {
       JSON.stringify({ binding, at: new Date().toISOString(), ...detail }),
     )
   }
+  return { send, dir }
+}
+
+export function reportReception(options, reception) {
+  if (!options.officeId || !['to-desk', 'from-desk'].includes(reception))
+    throw Error('Expected an office and a desk direction')
+  channel(options, true).send('reception', { reception })
+}
+
+export function reporter(options) {
+  const { send, dir } = channel(options)
+  const { id } = options
   return {
     readNote(vault, file) {
       const root = realpathSync(vault),
@@ -122,11 +153,35 @@ export function reporter({ events, directory, id, assignmentId, officeId }) {
   }
 }
 
+// An exported JSON row cannot supply this marker. Re-check the binding and
+// expiry at the boundary where a seated assignment enters the local API.
+const deskEvents = new WeakMap()
+export function receptionFor(a, officeId) {
+  const cue = deskEvents.get(a)
+  if (
+    !cue ||
+    cue.binding !== fingerprint(a, officeId) ||
+    !['work', 'waiting'].includes(a.status)
+  )
+    return
+  const age = Date.now() - Date.parse(cue.at)
+  if (age >= 0 && age < 30000)
+    return { reception: cue.reception, receptionAt: cue.at }
+}
+
 export function attach(feed, dir) {
   if (!dir || !feed.connected) return
   for (const a of feed.agents) {
-    if (!valid(a.id) || !a.assignmentId || a.status !== 'work') continue
-    for (const kind of ['vault', 'sent', 'image']) {
+    deskEvents.delete(a)
+    if (
+      !valid(a.id) ||
+      !a.assignmentId ||
+      !['work', 'waiting'].includes(a.status)
+    )
+      continue
+    const kinds = a.status === 'work' ? ['vault', 'sent', 'image'] : []
+    if (feed.id && uniqueParticipant(feed.agents, a)) kinds.push('reception')
+    for (const kind of kinds) {
       try {
         const file = join(dir, signalFile(feed.id, a.id, kind))
         const st = lstatSync(file)
@@ -138,6 +193,13 @@ export function attach(feed, dir) {
           !(age >= 0 && age < (kind === 'image' ? 3600000 : 30000))
         )
           continue
+        if (
+          kind === 'reception' &&
+          ['to-desk', 'from-desk'].includes(cue.reception) &&
+          typeof cue.at === 'string' &&
+          new Date(cue.at).toISOString() === cue.at
+        )
+          deskEvents.set(a, cue)
         if (kind === 'image' && /^[a-f0-9]{64}\.png$/.test(cue.file))
           a.screenshot = cue.file
         if (

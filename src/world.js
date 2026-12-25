@@ -149,26 +149,13 @@ export async function makeWorld(scene) {
   )
   globe.material = globe.material.clone()
   globe.material.wireframe = true
-  for (const [key, cols] of [
-    ['debug', ['#ff895e', '#ffad9d']],
-    ['video', ['#ff87d8', '#82a4ff']],
+  for (const [side, color] of [
+    [-1, '#ff895e'],
+    [1, '#ffad9d'],
   ]) {
-    const [, x, z] = rooms[key]
-    for (let i = 0; i < 2; i++) {
-      const px = x - 2.55 + i * 5.1
-      cyl(fixed, ink, px, 0.61, z + 1.6, 0.04, 1.22)
-      if (key === 'video')
-        mesh(
-          fixed,
-          new T.TorusGeometry(0.36, 0.046, 8, 32),
-          snow,
-          px,
-          1.52,
-          z + 1.6,
-          false,
-        )
-      else box(fixed, cols[i], px, 1.3, z + 1.6, 0.23, 0.62, 0.22, false)
-    }
+    const [, x, z] = rooms.debug
+    cyl(fixed, ink, x + side * 2.55, 0.61, z + 1.6, 0.04, 1.22)
+    box(fixed, color, x + side * 2.55, 1.3, z + 1.6, 0.23, 0.62, 0.22, false)
   }
   // Repeated workstation parts are authored once at their own local origin in Sculta.
   box(desk, '#223753', 0, 0.93, 0.744, 0.8, 0.41, 0.01, false)
@@ -546,6 +533,7 @@ export async function makeWorld(scene) {
       projected.y += 0.65
       projected.project(camera)
       root.visible = p.shadow.visible =
+        (p.a.room !== 'video' || p.a.stationUnknown || focus === i) &&
         Math.abs(projected.x) < 1 + (2 * camera.zoom) / camera.right &&
         Math.abs(projected.y) < 1 + (2 * camera.zoom) / camera.top
       if (!root.visible) return

@@ -1,6 +1,9 @@
+import { stationMenu, station, stations } from './stations'
+import { court } from './court'
 import { departmentLabels, names, role } from './data'
 import { activity, title } from './campus'
 import './commons.css'
+import './court.css'
 
 function element(tag, cls, text) {
   const e = document.createElement(tag)
@@ -41,6 +44,8 @@ function setText(node, text) {
 function floor(enter) {
   const bay = element('div', 'bay')
   const door = plaque()
+  const task = element('span', 'current-job')
+  door.querySelector('.plate').append(task)
   const crew = element('div', 'crew')
   const seats = Array.from({ length: 32 }, (_, i) => seat(i))
   const hover = element('output', 'seat-info')
@@ -49,6 +54,12 @@ function floor(enter) {
     const button = e.target.closest('.seat')
     if (!button || button.disabled) return
     hover.textContent = button.getAttribute('aria-label')
+    const r = button.getBoundingClientRect()
+    hover.style.setProperty(
+      '--tooltip-x',
+      Math.max(140, Math.min(innerWidth - 140, r.left + r.width / 2)) + 'px',
+    )
+    hover.style.setProperty('--tooltip-y', Math.max(80, r.top - 8) + 'px')
     hover.hidden = false
   }
   crew.onpointerover = crew.onfocusin = reveal
@@ -59,6 +70,7 @@ function floor(enter) {
   bay.append(door, crew, hover)
   return {
     bay,
+    seats,
     door,
     update(o, slot, live, available, duplicate) {
       const open = o.id && o.state !== 'queued'
@@ -70,7 +82,12 @@ function floor(enter) {
       door.disabled = !open
       door.onclick = () => enter(o.id)
       setText(door.querySelector('strong'), duplicate ? title(o) : o.name)
-      door.title = title(o)
+      const lead =
+        o.agents.find((a) => a.sourceRole === 'Run lead') ??
+        o.agents.find((a) => a.status === 'work')
+      const brief = open && lead?.task && lead.task !== o.name ? lead.task : ''
+      setText(task, brief)
+      door.title = brief ? title(o) + ' \u00b7 ' + brief : title(o)
       setText(
         door.querySelector('small'),
         o.id
@@ -85,7 +102,9 @@ function floor(enter) {
         const s = open ? a?.status || (live ? 'unknown' : 'idle') : 'unknown'
         b.dataset.status = s
         b.dataset.source = a?.source || ''
-        b.dataset.talking = String(a?.to != null || !!a?.reports?.length)
+        b.dataset.talking = String(
+          a?.to != null || !!a?.reports?.length || !!a?.reception,
+        )
         b.disabled = !open
         b.setAttribute(
           'aria-label',
@@ -93,6 +112,8 @@ function floor(enter) {
             names[id],
             a?.sourceRole || role(id),
             status[s],
+            stations[station(a)]?.[0],
+            a?.stationSource,
             a?.task,
             a?.source === 'vault'
               ? 'AI Brain'
@@ -140,8 +161,15 @@ function deskDialog(enter) {
           o.id,
           activity(o),
           o.agents
-            .filter((a) => a.source === 'vault')
-            .map((a) => [a.id, a.occupant, a.task, a.status]),
+            .filter((a) => a.source === 'vault' || a.reception)
+            .map((a) => [
+              a.id,
+              a.occupant,
+              a.task,
+              a.status,
+              a.reception,
+              a.receptionAt,
+            ]),
         ]),
       ])
       if (dialog.open && signature === next) return
@@ -150,7 +178,7 @@ function deskDialog(enter) {
       dialog.querySelector('small').textContent =
         ['Robin', 'Sage', 'Mika'][index] + ' · AI Brain reception'
       const description = live
-        ? 'Directory only. No live receptionist feed.'
+        ? 'Only recorded exchanges and vault reads appear here.'
         : 'Fictional demo · Reception routes requests to workers.'
       info.replaceChildren(element('p', '', description))
       if (!runs.length) info.append(element('p', '', 'No confirmed team.'))
@@ -163,6 +191,20 @@ function deskDialog(enter) {
         }
         info.append(b)
         if (b.disabled) continue
+        for (const a of o.agents.filter((a) => a.reception)) {
+          const link = element(
+            'button',
+            'route',
+            a.reception === 'to-desk'
+              ? names[a.id] + ' to reception'
+              : 'Reception to ' + names[a.id],
+          )
+          link.onclick = () => {
+            dialog.close()
+            enter(o.id, a.id)
+          }
+          info.append(link)
+        }
         const readers = o.agents.filter(
           (a) => a.source === 'vault' && a.status === 'work',
         )
@@ -187,7 +229,7 @@ function deskDialog(enter) {
   }
 }
 
-export function campusView(container, enter) {
+export function campusView(container, enter, openPair) {
   const root = element('div', 'districts')
   const heading = element('div', 'map-caption')
   heading.setAttribute('aria-live', 'polite')
@@ -220,11 +262,24 @@ export function campusView(container, enter) {
   ])
     key.append(element('span', cls, text))
   map.append(lane, center)
-  root.append(heading, map, key, overflow)
+  map.append(overflow)
+  root.append(heading, map, key)
   container.append(root)
   const env = container.querySelector('#environment-door')
   if (env) env.classList.add('map-environment')
+  const menu = stationMenu(root, enter)
+  let sync, last
   const floors = new Map()
+  court(map, hq, desks, openPair, menu)
+    .then((update) => {
+      sync = update
+      root.classList.add('spatial')
+      if (last) sync(...last)
+    })
+    .catch((error) => {
+      console.error(error)
+      root.append(overflow)
+    })
   let activeDesk
   reception.dialog.onclose = () => {
     activeDesk = undefined
@@ -234,7 +289,7 @@ export function campusView(container, enter) {
     const labels =
       configured.length === 3
         ? configured
-        : offices.slice(0, 3).map((o) => o.name)
+        : [...new Set(offices.map((o) => o.name))].slice(0, 3)
     const matches = labels.map((label) =>
       offices.filter((o) => o.name === label),
     )
@@ -243,13 +298,15 @@ export function campusView(container, enter) {
         matches[i].find((o) => o.state === 'running') ||
         matches[i][0] || { name, state: 'empty', agents: [] },
     )
-    const used = new Set()
+    const used = new Set(),
+      display = []
     const show = (o, slot, where) => {
       const key = o.id || 'vacant-' + slot
       if (used.has(key)) return
       used.add(key)
       if (!floors.has(key)) floors.set(key, floor(enter))
       const item = floors.get(key)
+      display.push({ item, o, slot })
       item.bay.dataset.place = where === map ? String(slot) : 'extra'
       item.update(
         o,
@@ -273,6 +330,9 @@ export function campusView(container, enter) {
       }
     overflow.hidden = !overflow.childElementCount
     map.dataset.count = primary.length
+    menu.sync(offices, live)
+    last = [display, live]
+    sync?.(...last)
     setText(
       heading,
       !live
@@ -283,10 +343,11 @@ export function campusView(container, enter) {
             ? 'Activity incomplete · Awaiting team evidence'
             : !offices.length
               ? 'No confirmed swarms'
-              : overflow.hidden
-                ? 'Live · Select a person or enter an office'
-                : 'Live · More offices below',
+              : offices.length +
+                (offices.length === 1 ? ' live team' : ' live teams') +
+                ' \u00b7 Select a person or enter an office',
     )
+    heading.dataset.state = live && !offices.length ? heading.textContent : ''
     setText(key.lastElementChild, live ? 'Unconfirmed' : 'Idle')
     for (const b of desks) {
       const index = Number(b.dataset.slot)
