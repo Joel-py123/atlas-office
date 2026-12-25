@@ -35,11 +35,28 @@ function validate({
   projectId,
   seats,
   discoverActive = false,
+  swarmOnly = false,
+  swarmRunIds = [],
+  atlasResults,
+  legacyResults,
+  includeReports = false,
   includeTitles = false,
   projectAliases = {},
 }) {
   if (
     typeof discoverActive !== 'boolean' ||
+    typeof swarmOnly !== 'boolean' ||
+    (swarmOnly && !discoverActive) ||
+    typeof includeReports !== 'boolean' ||
+    !Array.isArray(swarmRunIds) ||
+    swarmRunIds.length > 128 ||
+    swarmRunIds.some(
+      (id) => typeof id !== 'string' || !/^[\w:%.+-]{1,512}$/.test(id),
+    ) ||
+    (atlasResults !== undefined &&
+      (typeof atlasResults !== 'string' || !isAbsolute(atlasResults))) ||
+    (legacyResults !== undefined &&
+      (typeof legacyResults !== 'string' || !isAbsolute(legacyResults))) ||
     typeof includeTitles !== 'boolean' ||
     !projectAliases ||
     typeof projectAliases !== 'object' ||

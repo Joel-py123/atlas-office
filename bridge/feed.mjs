@@ -60,7 +60,38 @@ function agent(row, updatedAt, connected) {
     !['unknown', 'idle'].includes(result.status) &&
     Date.now() - Date.parse(time ? iso(time) : result.updatedAt) <= 30000
   if (!fresh(row.sourceAt)) result.source = null
-  if (fresh(row.sentAt) && seat(row.to) && row.id !== row.to) result.to = row.to
+  if (fresh(row.sentAt) && seat(row.to) && row.id !== row.to) {
+    result.to = row.to
+    if (row.sentAt) result.sentAt = iso(row.sentAt)
+  }
+  if (connected) {
+    for (const field of ['assignedBy', 'reportsTo']) {
+      if (seat(row[field]) && row[field] !== row.id) result[field] = row[field]
+    }
+    if (Array.isArray(row.reports)) {
+      const reports = []
+      for (const report of row.reports.slice(0, 16)) {
+        if (
+          !seat(report?.from) ||
+          report.from === row.id ||
+          !report.at ||
+          Date.now() - Date.parse(iso(report.at)) > 30000
+        )
+          continue
+        const note = label(report.note, 600)
+        const vote = ['ACCEPT', 'RETURN'].includes(report.vote)
+          ? report.vote
+          : undefined
+        reports.push({
+          from: report.from,
+          at: iso(report.at),
+          ...(note ? { note } : {}),
+          ...(vote ? { vote } : {}),
+        })
+      }
+      if (reports.length) result.reports = reports
+    }
+  }
   if (
     typeof row.thread === 'string' &&
     thread.test(row.thread) &&
@@ -95,7 +126,7 @@ export function sanitize(data, screenshots = new Map()) {
   if (
     result.connected &&
     result.source === 'T3' &&
-    ['mapped', 'active'].includes(c?.scope)
+    ['mapped', 'active', 'swarm'].includes(c?.scope)
   ) {
     const count = (n) => (Number.isSafeInteger(n) && n > 0 ? n : 0)
     const recent = []
@@ -117,6 +148,7 @@ export function sanitize(data, screenshots = new Map()) {
       }
     result.coverage = {
       scope: c.scope,
+      ...(c.scope === 'swarm' ? { activeRuns: count(c.activeRuns) } : {}),
       runningChildren: count(c.runningChildren),
       waitingChildren: count(c.waitingChildren),
       recent,
@@ -143,7 +175,13 @@ export function sanitize(data, screenshots = new Map()) {
     const records = [...assignments.values()]
     if (records.length === 1) {
       const [person] = records
-      if (seats.get(person.to)?.size > 1) delete person.to
+      for (const field of ['assignedBy', 'reportsTo', 'to']) {
+        if (seats.get(person[field])?.size !== 1) delete person[field]
+      }
+      if (person.reports)
+        person.reports = person.reports.filter(
+          (r) => seats.get(r.from)?.size === 1,
+        )
       result.agents.push(person)
     } else {
       result.conflicts.push({ id, records })

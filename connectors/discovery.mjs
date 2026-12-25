@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { activity, uuid } from './t3.mjs'
+import { attachAtlas, attachSends } from './swarms.mjs'
 
 // The CLI supplies the environment and verifies that the pinned project is
 // reachable. This transaction supplies current states, even between CLI checks.
@@ -95,18 +96,61 @@ export function discover(data, config, db, previous, describe) {
   if (threads.get(anchor.assignmentId)?.project_id !== config.projectId)
     throw Error('T3 session mismatch')
 
-  const records = getWorkers(db, since)
+  let records = getWorkers(db, since)
   const childIds = new Set(records.map((s) => s.child_thread_id))
   const parents = [],
     workers = []
+  const seated = new Map(),
+    owners = new Map(),
+    roots = new Map()
   data.agents = []
   data.unmapped = 0
   const coverage = (data.coverage = {
-    scope: 'active',
+    scope: config.swarmOnly ? 'swarm' : 'active',
     runningChildren: 0,
     waitingChildren: 0,
     recent: [],
   })
+  if (config.swarmOnly) {
+    const enrolled = new Set(config.swarmRunIds)
+    for (const t of threads.values()) {
+      if (
+        !childIds.has(t.thread_id) &&
+        enrolled.has(t.run_id) &&
+        !t.completed_at &&
+        active(t.status)
+      )
+        roots.set(t.thread_id, t.thread_id)
+    }
+    coverage.activeRuns = roots.size
+    // A nested delegation inherits enrolment only through its current run.
+    // A newer unrelated run on the same thread cannot inherit it.
+    let size
+    do {
+      size = roots.size
+      for (const r of records) {
+        const owner = threads.get(r.thread_id),
+          child = threads.get(r.child_thread_id)
+        if (
+          !roots.has(r.thread_id) ||
+          !r.child_thread_id ||
+          roots.has(r.child_thread_id) ||
+          owner?.run_id !== r.run_id ||
+          owner.completed_at ||
+          !active(owner.status) ||
+          r.completed_at ||
+          !active(r.status) ||
+          child?.completed_at
+        )
+          continue
+        roots.set(r.child_thread_id, roots.get(r.thread_id))
+      }
+    } while (size !== roots.size)
+    records = records.filter(
+      (r) =>
+        roots.has(r.thread_id) && threads.get(r.thread_id)?.run_id === r.run_id,
+    )
+  }
 
   function context(t) {
     const pin = pins.get(t.thread_id)
@@ -125,6 +169,7 @@ export function discover(data, config, db, previous, describe) {
       pin = pins.get(key)
     if (childIds.has(key) || /^thread:(?:delegated-task|subagent):/.test(key))
       continue
+    if (config.swarmOnly && !roots.has(key)) continue
     // A runtime request can remain pending after its owning run ended.
     const live = !row.completed_at && active(row.status)
     if (!pin && !live) continue
@@ -149,8 +194,11 @@ export function discover(data, config, db, previous, describe) {
         : detail + ' Build is the default room for unmapped threads.',
     }
     if (row.run_id) describe(agent, row.run_id)
-    if (pin) data.agents.push({ ...agent, id: pin.id })
-    else parents.push(agent)
+    seated.set(key, agent)
+    if (pin) {
+      agent.id = pin.id
+      data.agents.push(agent)
+    } else parents.push(agent)
   }
 
   const seen = new Set()
@@ -197,7 +245,7 @@ export function discover(data, config, db, previous, describe) {
     coverage[waiting ? 'waitingChildren' : 'runningChildren']++
     const direct = delegated && uuid(row.child_thread_id)
     const worker = {
-      ...context(parent),
+      ...context(threads.get(roots.get(row.thread_id)) || parent),
       assignmentId,
       task,
       status,
@@ -213,6 +261,8 @@ export function discover(data, config, db, previous, describe) {
     }
     if (direct) worker.thread = base + row.child_thread_id
     if (delegated && child?.run_id) worker.runKey = child.run_id
+    if (row.child_thread_id) seated.set(row.child_thread_id, worker)
+    if (parent.run_id === row.run_id) owners.set(worker, parent.thread_id)
     describe(worker, worker.runKey || row.run_id, row)
     workers.push(worker)
   }
@@ -225,18 +275,34 @@ export function discover(data, config, db, previous, describe) {
     const id = ['Delivery orchestrator', 'Quality orchestrator'].indexOf(
       worker.task,
     )
-    if (!free.delete(id)) return true
-    data.agents.push({ ...worker, id })
+    if (id === -1) return true
+    if (!free.delete(id)) {
+      // A pinned Viking never turns a second orchestrator into a worker.
+      data.unmapped++
+      return false
+    }
+    worker.id = id
+    data.agents.push(worker)
     return false
   })
-  allocate(data, remaining, new Set([...free].filter((i) => i >= 7)), previous)
+  const hasChildren = new Set([...owners.values()].map((id) => seated.get(id)))
+  const supervisors = remaining.filter((a) => hasChildren.has(a))
+  const leaf = remaining.filter((a) => !hasChildren.has(a))
+  allocate(data, leaf, new Set([...free].filter((i) => i >= 7)), previous)
   allocate(
     data,
-    parents,
-    new Set([2, 3, 4, 5, 6, 0, 1].filter((i) => free.has(i))),
+    [...supervisors, ...parents],
+    new Set([2, 3, 4, 5, 6].filter((i) => free.has(i))),
     previous,
   )
+  for (const [worker, owner] of owners) {
+    const source = seated.get(owner)
+    if (source?.id != null && source.id !== worker.id)
+      worker.assignedBy = source.id
+  }
+  attachSends(db, seated, roots, now)
   previous.clear()
   for (const agent of data.agents) previous.set(agent.assignmentId, agent.id)
+  if (config.swarmOnly) attachAtlas(data, config, db)
   return data
 }

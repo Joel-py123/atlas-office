@@ -16,6 +16,8 @@ body {
   overflow: hidden;
 }
 #stage {
+  touch-action: none;
+  overscroll-behavior: contain;
   position: absolute;
   inset: 0;
   background: radial-gradient(
@@ -33,6 +35,66 @@ body {
   background: radial-gradient(#9fb8e724 0.85px, transparent 1px) 50% 50%/25px
     25px;
   pointer-events: none;
+}
+#exchanges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#exchanges path {
+  stroke: #ffe197;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  fill: none;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+#exchanges path:hover {
+  stroke: #fff;
+  stroke-width: 5;
+}
+.exchange {
+  position: absolute;
+  left: 0;
+  top: 0;
+  user-select: none;
+  background: #ffdf92;
+  color: #332719;
+  min-height: 30px;
+  width: 30px;
+  padding: 0;
+  border-radius: 50%;
+  box-shadow: 0 2px 6px #0006;
+}
+.exchange:hover,
+.exchange:focus-visible {
+  background: #fff0c8;
+}
+.conversation {
+  margin: 10px 0;
+  padding: 11px 12px;
+  border-left: 2px solid #ffd589;
+  background: #f7ce8210;
+  border-radius: 4px 12px 12px 4px;
+}
+.conversation p {
+  color: #ebf3ff;
+  margin: 4px 0;
+}
+.exchange-list {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  color: #ffdf95;
+  padding: 6px;
+}
+.assignment {
+  width: 100%;
+  justify-content: flex-start;
+  color: #9be2ff;
+  padding: 5px;
 }
 canvas {
   position: absolute;
@@ -170,6 +232,7 @@ nav button[aria-pressed='true'] {
   padding: 0 11px;
 }
 .label {
+  user-select: none;
   contain: layout style;
   will-change: transform;
   position: absolute;

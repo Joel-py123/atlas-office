@@ -54,9 +54,34 @@ The default follows selected threads in a single project. For a live view of thi
 Run `npm run live` from the built office checkout with the T3 CLI and `T3CODE_HOME` available. Open [Live](http://127.0.0.1:4317/#live). The local server uses a separate worker for the CLI. It reads the local projection on demand, at most once per 1.5 seconds, and rechecks the CLI session every 30 seconds while viewed. Stopping T3 can therefore take a short time to appear. If the database, CLI or original project is unavailable, the feed disconnects. Set `discoverActive` to false to return to the selected threads.
 
 - **Privacy.** Discovery covers this T3 installation across local projects. Keep it on a trusted single-user PC. The optional alias map links project UUIDs to short display names. Unmapped projects get opaque labels. With `includeTitles` set to true, short thread titles and helper names may appear in the private snapshot and local UI. Filters reject many paths and likely credentials, but a title can still contain private information. Leave this off if titles are sensitive. Mapped labels always win.
-- **Work and seats.** Pins reserve their positions. With titles enabled, helpers named exactly “Delivery orchestrator” or “Quality orchestrator” can take a free matching seat. Other parents use free seats 2–6 first, then 0–1. Unmapped work defaults to Build. Other helpers use seats 7–31 and inherit the parent’s room and project. A seat is a display identity. It does not certify the underlying agent’s role. Helper counts include active helpers beyond capacity. The unmapped count reports assignments that could not get a seat.
+- **Work and seats.** Pins reserve their positions. With titles enabled, helpers named exactly “Delivery orchestrator” or “Quality orchestrator” can take a free matching seat. Other parents and helpers with their own children use free seats 2–6. Unmapped work defaults to Build. Other helpers use seats 7–31 and inherit the parent’s room and project. Seats are display identities. The assignment arrow comes from the recorded parent, even if a pinned orchestrator directly launched a worker. Helper counts include active helpers beyond capacity. The unmapped count reports assignments that could not get a seat.
 - **Checking a swarm.** Select the activity summary to see how many helpers T3 currently reports as active or waiting. A parent alone cannot confirm a swarm. Recent helpers lists up to five recorded endings within 15 minutes. A completed run does not establish that the work was correct. Activity launched outside T3 may leave no T3 child records.
 - **Scope.** The connector reads IDs, times, statuses and optionally titles from local thread, run and subagent projections. It ignores archived and deleted parent threads. A native child must match its parent's current active run. An app-owned delegate can have its own run and outlive its parent. The connector uses the CLI-verified environment for UUID links. Native workers and delegates with unsupported IDs use a parent link when one is available. If no safe destination exists, the link is omitted.
+
+## Show only confirmed swarms
+
+Set `discoverActive` and `swarmOnly` to true in your existing private mapping. Add one or more sources below. Omit unused folders. This is a fragment to merge alongside your existing project ID and seats.
+
+```json
+{
+  "discoverActive": true,
+  "swarmOnly": true,
+  "atlasResults": "C:/example/parallel-results",
+  "legacyResults": "C:/example/swarm-results",
+  "swarmRunIds": [],
+  "includeReports": false
+}
+```
+
+Use `npm run live`. Discovery checks the local T3 database across its projects. Ordinary chats, a title containing “swarm” and unregistered helpers are all excluded. An empty office is expected between swarms.
+
+- **Atlas parallel** requires a running `atlas-parallel` workflow and matching private `<run-id>/calls.jsonl`. A solo plan is insufficient. The first team-specific role establishes the swarm. The connector ignores a stopped, closed or stale receipt. It retains only the role projection, including recent forwarded report metadata. Leave `includeReports` off to omit note text. Enabling it makes report excerpts available to local clients and the private snapshot.
+- **Sequential Atlas** requires a running `atlas-swarm` workflow and a matching small or full team reservation under `legacyResults`. An idle checkpoint or a planned next step alone is insufficient. Short calls can end between polls.
+- **Native or delegated T3 teams** require explicit enrollment. List each exact current parent run ID in `swarmRunIds`. Find `latestRunId` for the intended parent with `t3 thread list --json`. A future run on that same conversation requires a new entry. Only the enrolled active run and its linked children can appear. This display setting never starts work. Remove the entry to withdraw it.
+
+An assignment edge identifies the parent that launched a helper. A reporting relationship describes a team role. A message edge requires a completed, acknowledged T3 send to an exact seated run in the last 30 seconds. Only the most recent eligible send per sender appears. The connector reads receipt metadata, never chat bodies. Provider-native messages without a matching recorded event remain invisible. Duplicate seats, absent senders and concurrent runs cannot establish a relationship by role name alone.
+
+Set `swarmOnly` to false for general T3 discovery. Neither mode covers other T3 installations or uninstrumented external providers.
 
 ## Start and verify the standalone polling process
 

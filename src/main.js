@@ -1,6 +1,8 @@
 import './style.css'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { bindSwipe } from './swipe'
+import { exchanges, exchangeLayer } from './exchanges'
 import {
   Users,
   ArrowLeft,
@@ -29,6 +31,7 @@ import {
   names,
   rank,
   role,
+  reception,
   roster,
   demo,
 } from './data'
@@ -107,6 +110,116 @@ const map = new Map(),
   tags = [],
   ray = new T.Raycaster()
 const small = () => innerWidth <= 850
+let pairs = [],
+  selectedPair
+const layer = exchangeLayer(stage, openPair)
+function openPair(key) {
+  const pair = pairs.find((p) => p.key === key)
+  if (!pair) return
+  setView('people')
+  selectedPair = key
+  drawPanel()
+  panel.scrollTop = 0
+}
+function pairList(items) {
+  return items
+    .map(
+      ({ key, from, to, events }) =>
+        '<button class="exchange-list" data-pair="' +
+        key +
+        '">' +
+        agents[from].name +
+        ' ↔ ' +
+        agents[to].name +
+        ' · ' +
+        (events.length === 1 ? events[0].kind : events.length + ' exchanges') +
+        '</button>',
+    )
+    .join('')
+}
+function conversation(pair) {
+  const a = agents[pair.from],
+    b = agents[pair.to]
+  const thread = b.thread || a.thread
+  return (
+    '<h2>' +
+    a.name +
+    ' &amp; ' +
+    b.name +
+    '</h2>' +
+    pair.events
+      .map(
+        (e) =>
+          '<div class="conversation"><b>' +
+          agents[e.from].name +
+          ' → ' +
+          agents[e.to].name +
+          '</b><p>' +
+          escape(e.note || 'Send recorded. No message text shared.') +
+          '</p><small>' +
+          e.kind +
+          (e.vote ? ' · ' + escape(e.vote) : '') +
+          (e.at ? ' · ' + new Date(e.at).toLocaleTimeString() : '') +
+          (live ? '' : ' · Demo') +
+          '</small></div>',
+      )
+      .join('') +
+    (thread
+      ? '<a class="primary" rel="noreferrer" target="_blank" href="' +
+        escape(thread) +
+        '">Open related T3 chat</a>'
+      : '') +
+    row(a) +
+    row(b)
+  )
+}
+function relations(a) {
+  const parent = agents[a.assignedBy],
+    supervisor = agents[a.reportsTo]
+  const children = agents.filter((b) => b.assignedBy === a.id)
+  const team = agents.filter((b) => b.reportsTo === a.id)
+  const related = pairs.filter((p) => p.from === a.id || p.to === a.id)
+  return (
+    (parent
+      ? '<h2>Assigned by</h2>' +
+        row(parent) +
+        (rank(parent.id) === 'chief' && rank(a.id) === 'worker'
+          ? '<p>Direct assignment · no supervisor recorded.</p>'
+          : '')
+      : '') +
+    (supervisor
+      ? '<h2>Reports to</h2>' +
+        row(supervisor) +
+        '<small>Team structure only. The workflow dispatches calls.</small>'
+      : '') +
+    (children.length
+      ? '<h2>Assigned to</h2>' + children.map(row).join('')
+      : '') +
+    (team.length ? '<h2>Team</h2>' + team.map(row).join('') : '') +
+    (related.length ? '<h2>Exchanges</h2>' + pairList(related) : '')
+  )
+}
+function assignmentOverview() {
+  const rows = agents
+    .filter((a) => a.assignedBy != null || a.reportsTo != null)
+    .map((a) => {
+      const parent = agents[a.assignedBy ?? a.reportsTo]
+      return (
+        '<button class="assignment" data-child="' +
+        a.id +
+        '">' +
+        (a.assignedBy != null
+          ? parent.name + ' assigned ' + a.name
+          : a.name + ' reports to ' + parent.name) +
+        '</button>'
+      )
+    })
+  return rows.length
+    ? '<details id="assignments"><summary>Who assigned whom</summary>' +
+        rows.join('') +
+        '</details>'
+    : ''
+}
 
 const dot = (p) =>
   '<b class="chip" style="--accent:' + projectColor(p) + '"></b>'
@@ -150,6 +263,7 @@ function move(target, dir, zoom, duration = 285) {
   }
 }
 function setView(id, save = true) {
+  selectedPair = undefined
   if (save)
     history.push({
       target: controls.target.clone(),
@@ -223,7 +337,11 @@ const displayStatus = {
 function members(id) {
   if (id === 'people') return agents
   if (id === 'brain' || id === 'web')
-    return agents.filter((a) => a.source === (id === 'brain' ? 'vault' : 'web'))
+    return agents.filter(
+      (a) =>
+        (id === 'brain' && a.id === reception) ||
+        a.source === (id === 'brain' ? 'vault' : 'web'),
+    )
   return agents.filter((a) => a.room === id)
 }
 function row(a) {
@@ -251,11 +369,13 @@ function activityDetails() {
   const c = snap?.coverage
   const recent = c?.recent || []
   const scope =
-    c?.scope === 'active'
-      ? 'Active T3 projects on this PC'
-      : snap?.source === 'T3'
-        ? 'Selected T3 conversations only'
-        : 'Local event feed'
+    c?.scope === 'swarm'
+      ? 'Atlas swarms and enrolled T3 runs only'
+      : c?.scope === 'active'
+        ? 'Active T3 projects on this PC'
+        : snap?.source === 'T3'
+          ? 'Selected T3 conversations only'
+          : 'Local event feed'
   return (
     '<div class="coverage"><small>' +
     escape(scope) +
@@ -319,19 +439,22 @@ function groups(group) {
         ? 'Working'
         : live && a.status === 'waiting'
           ? 'Waiting'
-          : a.id >= 32
-            ? 'Portfolio'
-            : rank(a.id) === 'chief'
-              ? 'Orchestrators'
-              : rank(a.id) === 'lead'
-                ? 'Supervisors'
-                : 'Workers'
+          : a.id === reception
+            ? 'AI Brain'
+            : a.id >= 32
+              ? 'Portfolio'
+              : rank(a.id) === 'chief'
+                ? 'Orchestrators'
+                : rank(a.id) === 'lead'
+                  ? 'Supervisors'
+                  : 'Workers'
     if (!buckets.has(title)) buckets.set(title, [])
     buckets.get(title).push(row(a))
   }
   return [
     'Working',
     'Waiting',
+    'AI Brain',
     'Orchestrators',
     'Supervisors',
     'Workers',
@@ -359,7 +482,14 @@ function drawPanel() {
     editing = prev === document.activeElement,
     at = prev?.selectionStart
   const a = typeof focus === 'number' ? agents[focus] : null
-  const title = a ? a.name : focus === 'people' ? 'People' : rooms[focus][0]
+  const pair = selectedPair && pairs.find((p) => p.key === selectedPair)
+  const title = pair
+    ? 'Exchange'
+    : a
+      ? a.name
+      : focus === 'people'
+        ? 'People'
+        : rooms[focus][0]
   panel.innerHTML =
     '<div class="top"><h1>' +
     title +
@@ -371,7 +501,8 @@ function drawPanel() {
     history = []
     $('#roster').focus()
   }
-  if (!a) {
+  if (pair) panel.insertAdjacentHTML('beforeend', conversation(pair))
+  else if (!a) {
     const group = members(focus)
     if (live && focus === 'people')
       panel.insertAdjacentHTML('beforeend', activityDetails())
@@ -379,6 +510,20 @@ function drawPanel() {
       panel.insertAdjacentHTML(
         'beforeend',
         '<p>Unconfirmed characters are parked here. Their availability is unknown.</p>',
+      )
+    if (focus === 'people')
+      panel.insertAdjacentHTML('beforeend', assignmentOverview())
+    if (focus === 'people' && pairs.length)
+      panel.insertAdjacentHTML(
+        'beforeend',
+        '<details id="recent-exchanges"><summary>Recent exchanges</summary>' +
+          pairList(pairs) +
+          '</details>',
+      )
+    if (focus === 'brain')
+      panel.insertAdjacentHTML(
+        'beforeend',
+        '<p>Reception routes requests. Retrieval workers read the notes.</p>',
       )
     if (focus === 'people')
       panel.insertAdjacentHTML(
@@ -407,7 +552,6 @@ function drawPanel() {
       }
     }
   } else {
-    const peers = agents.filter((b) => b.to === a.id || a.to === b.id)
     const details = snap?.conflicts?.find((c) => c.id === a.id)?.records || []
     panel.insertAdjacentHTML(
       'beforeend',
@@ -419,7 +563,10 @@ function drawPanel() {
         '</p><div class="card">' +
         (a.project ? dot(a.project) + ' ' + escape(a.project) + ' · ' : '') +
         rooms[a.room][0] +
-        (live && snap?.source === 'T3' && a.room !== 'lounge'
+        (live &&
+        snap?.source === 'T3' &&
+        a.room !== 'lounge' &&
+        a.id !== reception
           ? ' · Assigned room'
           : '') +
         '<h2>' +
@@ -445,18 +592,7 @@ function drawPanel() {
         '<button class="primary" id="follow">' +
         (following ? 'Stop following' : 'Follow ' + a.name) +
         '</button>' +
-        (peers.length
-          ? '<h2>Messages</h2>' +
-            peers
-              .map(
-                (p) =>
-                  '<small>' +
-                  (a.to === p.id ? 'Sent to' : 'Addressed by') +
-                  '</small>' +
-                  row(p),
-              )
-              .join('')
-          : '') +
+        relations(a) +
         (a.screenshot
           ? '<h2>Provided preview</h2><small>Revision unverified</small><a target="_blank" rel="noopener" href="' +
             escape(a.screenshot) +
@@ -488,6 +624,12 @@ function drawPanel() {
       drawPanel()
     }
   }
+  panel
+    .querySelectorAll('[data-pair]')
+    .forEach((el) => (el.onclick = () => openPair(el.dataset.pair)))
+  panel
+    .querySelectorAll('[data-child]')
+    .forEach((el) => (el.onclick = () => setView(+el.dataset.child)))
   panel.querySelectorAll('.row').forEach((el) => {
     el.append(icon('ChevronRight'))
     el.onclick = () => setView(+el.dataset.id)
@@ -511,6 +653,17 @@ function updateProjects() {
 }
 function setData(data, instant = false) {
   dirty = true
+  const old = pairs.find((p) => p.key === selectedPair)
+  pairs = exchanges(data)
+  if (
+    old &&
+    (!pairs.some((p) => p.key === old.key) ||
+      [old.from, old.to].some(
+        (id) => data[id].occupant !== agents[id].occupant,
+      ))
+  )
+    selectedPair = undefined
+  layer.sync(pairs)
   agents = data
   if (world.assign(data, t, instant)) render.shadowMap.needsUpdate = true
   drawPanel()
@@ -519,7 +672,7 @@ function setData(data, instant = false) {
 const tour = [
   [9, 'A helper rests in the lounge.'],
   [9, 'Reception has sent Ori to retrieve a vault note.'],
-  [2, 'Ori sends the finding to Jules, who forwards it to Review.'],
+  [2, 'Ori returns the finding via Robin. Jules forwards it to Review.'],
   [10, 'Kai checks a new brief for Grove.'],
   [10, 'Kai switches to Orbit and joins the Build team.'],
   [12, 'Open the earlier screenshot to compare the date picker.'],
@@ -582,23 +735,27 @@ async function refresh() {
   const waiting = data.agents.filter((a) => a.status === 'waiting').length
   const notice = $('#notice')
   const scope =
-    data.source === 'T3' && data.coverage?.scope !== 'active'
+    data.source === 'T3' && !['active', 'swarm'].includes(data.coverage?.scope)
       ? ' · Selected only'
       : ''
   const summary = data.connected
-    ? data.source +
-      ' · ' +
-      (active ? active + ' working' : 'No confirmed work') +
-      (data.coverage
-        ? (data.coverage.runningChildren && !data.unmapped
-            ? ' incl. '
-            : ' · ') +
-          data.coverage.runningChildren +
-          (data.coverage.runningChildren === 1 ? ' helper' : ' helpers')
-        : '') +
-      (waiting ? ' · ' + waiting + ' waiting' : '') +
-      scope +
-      (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
+    ? data.coverage?.scope === 'swarm' && !data.coverage.activeRuns
+      ? data.unmapped
+        ? 'T3 · Swarm data incomplete'
+        : 'T3 · No confirmed swarm'
+      : (data.coverage?.scope === 'swarm' ? 'T3 · Swarm' : data.source) +
+        ' · ' +
+        (active ? active + ' working' : 'No confirmed work') +
+        (data.coverage
+          ? (data.coverage.runningChildren && !data.unmapped
+              ? ' incl. '
+              : ' · ') +
+            data.coverage.runningChildren +
+            (data.coverage.runningChildren === 1 ? ' helper' : ' helpers')
+          : '') +
+        (waiting ? ' · ' + waiting + ' waiting' : '') +
+        scope +
+        (data.unmapped ? ' · ' + data.unmapped + ' unmapped' : '')
     : data.source + ' · Activity unconfirmed'
   if (notice.textContent !== summary) notice.textContent = summary
   notice.classList.toggle('connected', data.connected)
@@ -683,6 +840,21 @@ function place(el, pos, show = true) {
       'px) translate(-50%,-50%)'
 }
 function labelFrame() {
+  layer.draw(
+    pairs,
+    agents,
+    (id) => {
+      const root = world.people[id].root
+      const p = root.position
+        .clone()
+        .add(vec(0, root.userData.height * 0.88, 0))
+        .project(camera)
+      return { x: ((1 + p.x) * w) / 2, y: ((1 - p.y) * h) / 2 }
+    },
+    w,
+    h,
+    focus,
+  )
   for (const [k, b] of map) {
     const [, x, z] = rooms[k]
     const pt = vec(
@@ -787,7 +959,7 @@ function bind() {
     map.set(k, b)
   }
   names.forEach((name, i) => tags.push(marker(i, name, 'name')))
-  let start
+  const isTap = bindSwipe(stage, controls)
   canvas.onpointermove = (e) => {
     dirty = true
     if (e.buttons || e.pointerType === 'touch') return
@@ -806,16 +978,8 @@ function bind() {
     dirty = true
     hovered = -1
   }
-  canvas.onpointerdown = (e) => {
-    start = [e.clientX, e.clientY]
-  }
   canvas.onpointerup = (e) => {
-    if (
-      !start ||
-      e.button !== 0 ||
-      Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 5
-    )
-      return
+    if (!isTap(e)) return
     ray.setFromCamera(
       { x: (e.clientX / w) * 2 - 1, y: 1 - (e.clientY / h) * 2 },
       camera,
@@ -913,7 +1077,7 @@ async function boot() {
   })
   render.setPixelRatio(Math.min(1.25, devicePixelRatio))
   camera.position.copy(homeDir).multiplyScalar(44)
-  controls = new OrbitControls(camera, canvas)
+  controls = new OrbitControls(camera, stage)
   controls.minZoom = 0.6
   controls.maxZoom = 12
   controls.minPolarAngle = 0.13

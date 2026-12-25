@@ -42,11 +42,14 @@ export async function officeMotion() {
   }
   send('pointerup', 380, 380)
   const end = last
+  if (!document.querySelector('#panel').hidden)
+    throw Error('A returning swipe selected a room')
   if (distance < 40) throw Error('Drag did not move the camera')
   const orbitFrames = frames.length
   for (let n = 0; n < 20; n++) {
     box.dispatchEvent(
       new WheelEvent('wheel', {
+        bubbles: true,
         clientX: 480,
         clientY: 360,
         deltaY: n < 10 ? -40 : 40,

@@ -9,11 +9,11 @@ await once(app, 'listening')
 const agentURL = 'http://127.0.0.1:' + app.address().port
 let b
 try {
-  assert.equal(new Set(names).size, 34)
+  assert.equal(new Set(names).size, 35)
   for (let s = 0; s < 5; s++) {
     const a = demo(s)
     assert.deepEqual(
-      a.slice(32).map((r) => r.status),
+      a.slice(32, 34).map((r) => r.status),
       ['idle', 'idle'],
     )
     assert.deepEqual(
@@ -43,6 +43,35 @@ try {
   await p.locator('#loading').waitFor({ state: 'hidden' })
   const click = async (selector) => p.locator(selector).click()
   const text = async (s) => p.locator(s).innerText()
+  await click('.exchange[title*="Remy"]')
+  assert.equal(await p.locator('.conversation').count(), 2)
+  assert.match(
+    await p.locator('.conversation').first().innerText(),
+    /Robin → Remy/,
+  )
+  await click('#close')
+  const pt = await p
+    .locator('#exchanges path')
+    .first()
+    .evaluate((path) => {
+      for (let i = 2; i < 9; i++) {
+        const { x, y } = path.getPointAtLength((path.getTotalLength() * i) / 10)
+        if (document.elementFromPoint(x, y) === path) return { x, y }
+      }
+    })
+  assert(pt, 'Exchange arc can be clicked')
+  await p.mouse.click(pt.x, pt.y)
+  assert.equal(await text('h1'), 'Exchange')
+  await click('#close')
+  await p.getByRole('button', { name: 'AI Brain', exact: true }).click()
+  await click('[data-id="34"]')
+  assert.match(await text('#panel'), /AI Brain receptionist/)
+  await click('#close')
+  await click('#roster')
+  await click('#assignments summary')
+  await click('[data-child="12"]')
+  assert.match(await text('#panel'), /Assigned by/)
+  await click('#close')
   await click('#tour')
   assert.match(await text('#notice'), /rests/)
   await click('#tour')
@@ -50,7 +79,7 @@ try {
   await click('#home')
   await click('#demo')
   await click('#roster')
-  assert.equal(await p.locator('.row').count(), 34)
+  assert.equal(await p.locator('.row').count(), 35)
   await click('[data-id="32"]')
   assert.match(await text('#panel'), /Cross-project coordination/)
   await click('#back')
@@ -79,7 +108,7 @@ try {
   await click('#roster')
   assert.equal(
     await p.locator('.row').filter({ hasText: 'Unconfirmed' }).count(),
-    32,
+    33,
   )
   let replacement = false
   await p.route('**/api/office', (route) =>

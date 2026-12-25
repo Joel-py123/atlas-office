@@ -137,6 +137,7 @@ export function addNative(data, config, rows, file, previous = new Map()) {
         if (status === 'waiting' && row.status !== 'failed')
           data.coverage.waitingChildren++
         const worker = {
+          assignedBy: parent.id,
           assignmentId,
           project: parent.project,
           room: parent.room,

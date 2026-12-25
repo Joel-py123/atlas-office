@@ -1,5 +1,6 @@
 import { chromium } from 'playwright'
 import { officeMotion } from './motion.mjs'
+import { swipeCheck } from './swipe.mjs'
 import { once } from 'node:events'
 import { server } from '../bridge/server.mjs'
 import assert from 'node:assert/strict'
@@ -14,7 +15,8 @@ try {
     args: ['--enable-gpu'],
   })
   const page = await browser.newPage({
-    viewport: { width: 1280, height: 800 },
+    viewport: { width: 1920, height: 1080 },
+    hasTouch: true,
     reducedMotion: 'no-preference',
   })
   const errors = []
@@ -29,6 +31,7 @@ try {
   })
   console.log(graphics)
   await page.waitForTimeout(1000)
+  await swipeCheck(page)
   const result = await page.evaluate(officeMotion)
   console.log(result)
   assert.deepEqual(errors, [])

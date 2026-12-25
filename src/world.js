@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { rooms, projectColor, rank } from './data'
+import { rooms, projectColor, rank, names, reception } from './data'
 import { decorate } from './gallery'
 import { makePerson } from './people'
 
@@ -269,6 +269,13 @@ export async function makeWorld(scene) {
       pose,
     ]
   }
+  // Reception is a permanent station at the edge of the vault.
+  stations.brain = [[-1.45, 1.58, 0.22, 'idle']]
+  cyl(fixed, '#203d58', -1.45, -0.04, 1.82, 1.06, 0.14)
+  box(fixed, '#284767', -1.4, 0.26, 2.06, 1.55, 0.5, 0.4)
+  box(fixed, '#b1e6e9', -1.4, 0.55, 2.06, 1.67, 0.09, 0.54)
+  box(fixed, '#77f1f3', -1.4, 0.37, 2.27, 1.31, 0.055, 0.02, false)
+  cyl(fixed, '#ffb553', -0.86, 0.68, 2.06, 0.095, 0.15)
   // Batch the static environment by material, keeping articulated characters independent.
   decorate(wallSet, rooms, tables)
   function batch(fixed) {
@@ -303,8 +310,8 @@ export async function makeWorld(scene) {
         !m.material.transparent && m !== gem && m !== globe && !arcs.includes(m)
     }
   })
-  const people = Array.from({ length: 34 }, (_, i) => {
-    let root = makePerson(i, rank(i))
+  const people = Array.from({ length: names.length }, (_, i) => {
+    let root = makePerson(i, rank(i) === 'support' ? 'lead' : rank(i))
     scene.add(root)
     // Characters have moving contact shadows. Only the architecture casts into the light map.
     root.traverse((m) => {
@@ -394,7 +401,15 @@ export async function makeWorld(scene) {
       const marked =
         a.project && a.status !== 'unknown' && a.project !== 'Unknown'
       p.root.userData.dress(
-        marked ? outfit : null,
+        a.id === reception
+          ? '#50d9d4'
+          : a.id === 32
+            ? '#724aa5'
+            : a.id === 33
+              ? '#495487'
+              : marked
+                ? outfit
+                : null,
         marked ? a.project.slice(0, 1) : '',
       )
       if (!p.a || instant) {
@@ -435,8 +450,6 @@ export async function makeWorld(scene) {
           p,
           a.source === 'vault' ? '#86f9ff' : '#ffce79',
         )
-      if (people[a.to] && people[a.to].a.status !== 'unknown' && a.to !== a.id)
-        link(p, people[a.to], '#ffe9a4')
     }
     return changed
   }

@@ -33,23 +33,40 @@ export function setProjects(labels) {
     }
   })
 }
+export const reception = 34
 export const names =
-  'Finn Alma Jules Cleo Ivo Mae Nori Remy Nell Ori Kai Leo Vera Iris Bo Mira Noah Asha Sol Theo Fia Ali Nellie Rio Ezra Lila Jin Ada Kit Rae Max Bea Astra Opus'.split(
+  'Finn Alma Jules Cleo Ivo Mae Nori Remy Nell Ori Kai Leo Vera Iris Bo Mira Noah Asha Sol Theo Fia Ali Nellie Rio Ezra Lila Jin Ada Kit Rae Max Bea Astra Opus Robin'.split(
     ' ',
   )
 export const rank = (i) =>
-  i < 2 || i >= 32 ? 'chief' : i < 7 ? 'lead' : 'worker'
+  i < 2 ? 'chief' : i >= 32 ? 'support' : i < 7 ? 'lead' : 'worker'
 export const role = (i) =>
-  i >= 32
-    ? ['Portfolio manager', 'Independent challenger'][i - 32]
-    : i < 2
-      ? ['Delivery orchestrator', 'Quality orchestrator'][i]
-      : i < 7
-        ? 'Supervisor ' + (i - 1)
-        : 'Worker ' + (i - 6) + ' · Team ' + (1 + Math.floor((i - 7) / 5))
+  i === reception
+    ? 'AI Brain receptionist'
+    : i >= 32
+      ? ['Portfolio manager', 'Independent challenger'][i - 32]
+      : i < 2
+        ? ['Delivery orchestrator', 'Quality orchestrator'][i]
+        : i < 7
+          ? 'Supervisor ' + (i - 1)
+          : 'Worker ' + (i - 6) + ' · Team ' + (1 + Math.floor((i - 7) / 5))
 export function roster(list = [], live = false) {
   const assignments = new Map(list.map((a) => [a.id, a]))
   return names.map((name, id) => {
+    if (id === reception)
+      return {
+        name,
+        id,
+        room: 'brain',
+        project: '',
+        status: live ? 'unknown' : 'idle',
+        task: 'Route requests to retrieval workers',
+        detail:
+          'Robin is the reception desk for AI Brain. Retrieval workers look up approved notes and return their findings. ' +
+          (live
+            ? 'This desk has no live receptionist feed.'
+            : 'This is a fictional example.'),
+      }
     const reserved = id >= 32
     const a = (!reserved && assignments.get(id)) || {}
     const status = reserved ? 'idle' : a.status || (live ? 'unknown' : 'idle')
@@ -67,7 +84,7 @@ export function roster(list = [], live = false) {
         ? 'Standing by for another office'
         : a.task || (status === 'idle' ? 'Available' : 'No recent assignment'),
       detail: reserved
-        ? 'Cross-project coordination is on hold. No session is running for this role.'
+        ? 'Cross-project coordination is on hold in this office. Astra and Opus are the two portfolio managers. Finn and Alma are the office orchestrators.'
         : a.detail || '',
     }
   })
@@ -93,10 +110,10 @@ export function demo(step) {
       2,
       'research',
       'Grove',
-      'Vault reception',
-      'Routed the request to Remy. Reception does not read the vault.',
+      'Research lead',
+      'Asked reception for the approved welcome brief.',
       null,
-      7,
+      reception,
     ],
     [
       3,
@@ -199,7 +216,7 @@ export function demo(step) {
       'Form update',
       'Switched to the booking project after returning the brief.',
     ])
-  return roster(
+  const people = roster(
     jobs.map(([id, room, project, task, detail, source, to]) => ({
       id,
       room,
@@ -207,8 +224,42 @@ export function demo(step) {
       task,
       detail,
       source,
+      assignedBy:
+        id < 2
+          ? undefined
+          : id < 7
+            ? id >= 5
+              ? 1
+              : 0
+            : id === 7 || id === 9
+              ? reception
+              : 2 + Math.floor((id - 7) / 5),
       to: step === 2 && id === 2 ? 6 : to,
       status: id === 6 && step < 2 ? 'waiting' : 'work',
     })),
   )
+  const desk = people[reception]
+  desk.status = 'work'
+  desk.to = step === 1 ? 9 : step === 2 ? 2 : 7
+  if (step === 0) {
+    people[7].to = reception
+    people[7].sequence = 1
+  }
+  people[7].message =
+    'I found the current brief. I’ll send the approved section back to reception.'
+  desk.message =
+    step === 1
+      ? 'Ori, please retrieve the policy for Jules.'
+      : step === 2
+        ? 'Jules, the approved policy is ready.'
+        : 'Remy, please retrieve the welcome brief for Jules.'
+  people[2].message =
+    step === 2
+      ? 'Nori, the policy is ready for review.'
+      : 'Robin, could you find the welcome brief?'
+  if (step === 2) {
+    people[9].to = reception
+    people[9].message = 'I found the policy and checked the revision.'
+  }
+  return people
 }
